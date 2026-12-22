@@ -21,7 +21,7 @@ steps:
         - {name: writing_editor, args: {action: create, path: 夜景.md}, result_contains: ['"success":true', '"path":"夜景.md"']}
       ui:
         - {role: textbox, name: 写作正文, contains: 河面浮着两盏灯。}
-        - {text: 夜景.md, exact: false}
+        - {text: 夜景.md, exact: true}
       unchanged: [雨巷.md]
       files:
         夜景.md: {equals: 河面浮着两盏灯。}

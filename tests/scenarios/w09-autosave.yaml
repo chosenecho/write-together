@@ -1,0 +1,37 @@
+id: writing-w09-autosave
+title: 第二次输入重置自动保存时间
+plugins: [writing]
+covers: [W09]
+steps:
+  - say: 创建并打开停笔.txt。
+    script:
+      - {tool: writing_editor, args: {action: create, path: 停笔.txt, text: &original "原文"}}
+    expect:
+      tools:
+        - {name: writing_editor, args: {action: create, path: 停笔.txt}, result_contains: ['"saved":true']}
+      ui:
+        - {role: textbox, name: 写作正文, value: 原文}
+      files:
+        停笔.txt: {equals: *original}
+  - do:
+      - {clock: pause}
+      - {fill: {role: textbox, name: 写作正文}, value: 第一次输入}
+      - {clock: 450}
+      - {fill: {role: textbox, name: 写作正文}, value: 再次输入}
+      - {clock: 599}
+    expect:
+      saves: []
+      unchanged: [停笔.txt]
+      ui:
+        - {scope: footer, role: status, contains: 未保存}
+        - {role: textbox, name: 写作正文, value: 再次输入}
+  - do:
+      - {clock: 1}
+      - {wait: 500}
+      - {clock: resume}
+    expect:
+      saves: [停笔.txt]
+      ui:
+        - {scope: footer, role: status, contains: 已保存}
+      files:
+        停笔.txt: {equals: 再次输入}

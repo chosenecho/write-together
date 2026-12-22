@@ -1,0 +1,23 @@
+id: writing-w03-long-reveal
+title: 长稿同一行第二处定位与高亮退场
+plugins: [writing]
+covers: [W03]
+steps:
+  - say: 创建并打开长稿.md。
+    script:
+      - {tool: writing_editor, args: {action: create, path: 长稿.md, text: &original "段落1。\n\n段落2。\n\n段落3。\n\n段落4。\n\n段落5。\n\n段落6。\n\n段落7。\n\n段落8。\n\n段落9。\n\n段落10。\n\n段落11。\n\n段落12。\n\n段落13。\n\n段落14。\n\n段落15。\n\n段落16。\n\n段落17。\n\n段落18。\n\n段落19。\n\n段落20。\n\n段落21。\n\n段落22。\n\n段落23。\n\n段落24。\n\n段落25。\n\n段落26。\n\n段落27。\n\n段落28。\n\n段落29。\n\n段落30。\n\n段落31。\n\n段落32。\n\n段落33。\n\n段落34。\n\n段落35。\n\n段落36。\n\n段落37。\n\n段落38。\n\n段落39。\n\n段落40。\n\n段落41。\n\n段落42。\n\n段落43。\n\n段落44。\n\n段落45。\n\n段落46。\n\n段落47。\n\n段落48。\n\n段落49。\n\n段落50。\n\n段落51。\n\n段落52。\n\n段落53。\n\n段落54。\n\n段落55。\n\n段落56。\n\n段落57。\n\n段落58。\n\n段落59。\n\n段落60。\n\n灯亮了。桥边有人。灯亮了。"}}
+    expect:
+      tools:
+        - {name: writing_editor, args: {action: create, path: 长稿.md}, result_contains: ['"saved":true']}
+      ui:
+        - {role: textbox, name: 写作正文, contains: 段落1。}
+      files:
+        长稿.md: {equals: *original}
+  - say: 请给我看第二处灯亮了。
+    script:
+      - {tool: writing_editor, args: {action: reveal, query: 灯亮了。, occurrence: 2}}
+    expect:
+      tools:
+        - {name: writing_editor, result_contains: ['"success":true', '"startLine":121', '"endLine":121']}
+      highlight: {text: 灯亮了。, line: 121, column: 9}
+      unchanged: [长稿.md]

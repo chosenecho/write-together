@@ -14,14 +14,22 @@ steps:
       files:
         排版.md: {equals: "**粗体**和[链接](https://example.org)"}
   - do:
+      - {click: {role: textbox, name: 写作正文}}
+      - {press: Control+a}
+      - {clipboard: 粗体和链接}
       - {click: {role: button, name: 源码}}
+      - {copy_selection: "**粗体**和[链接](https://example.org)"}
     expect:
       ui:
         - {role: textbox, name: 写作正文, contains: "**粗体**和[链接](https://example.org)"}
         - {role: button, name: 排版}
       unchanged: [排版.md]
   - do:
+      - {click: {role: textbox, name: 写作正文}}
+      - {press: Control+a}
+      - {clipboard: "**粗体**和[链接](https://example.org)"}
       - {click: {role: button, name: 排版}}
+      - {copy_selection: 粗体和链接}
     expect:
       ui:
         - {role: textbox, name: 写作正文, contains: 粗体和链接}

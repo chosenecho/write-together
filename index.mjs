@@ -6,20 +6,28 @@ import {document} from './files.mjs'
 // Desktop strips Origin/Fetch-Site after checking its application origin.
 // Retain Host authentication, custom request headers and explicit origin checks.
 export const name = 'dsh-writing'
-export const inject = ['webServer','workspaceFiles','fs','workingDirectory','tools','sessions','systemPrompt']
+export const inject = ['webServer','workspaceFiles','fs','workingDirectory','tools','sessions','agents','systemPrompt']
+
+const actions = ['open','create','copy','state','reveal','undo','redo','close']
 
 export function apply(ctx) {
-  ctx.systemPrompt.section({name:'dsh-writing-guidance',order:620,text:'Writing collaboration: use writing_editor for requested drafting, revision, or viewing. Discuss or compare without editing. Use reveal to view; rewrite the current draft with replace targeting documentTarget from state. For another or outline-based draft, use create, show the new file, and keep the original. Avoid generic code or shell to read or write the manuscript. After display failure, only reopen with open; never write again. Verify returned path, save state, and visible state.'})
+  ctx.systemPrompt.section({name:'dsh-writing-guidance',order:620,text:
+    'Use writing_editor for manuscripts. Keep discussion read-only. Create a complete draft unless asked for a blank one. Use state to check saved and dirty status without writing. If saved, use the DSH command line to copy the disk file with no-overwrite semantics (e.g. .NET File.Copy with overwrite=false). Recheck state for new edits before opening the destination. Then use open(path) for the copy. If dirty, use copy(path) to save the current manuscript without overwriting the original. Show requested text with reveal. Use reveal(mode) for source or formatted Markdown. '+
+    'For undo or redo, call writing_editor undo/redo once per AI turn, including after toolbar actions. Never reconstruct history with file edits. '+
+    'Use state for file_path and selection (UTF-16 [start,end), LF, no BOM). Locate with grep on that path, verify with read. For truncated lines read only the needed range via pwsh or bash with the literal quoted file_path. '+
+    'Use native edit, write or apply_patch. Disambiguate repeats by context. Preserve unrelated text and Markdown. '+
+    'On confirmed stale or unmatched edits with no write, reread and continue in this turn. Ask only if intent remains unclear. '+
+    'If saving failed or a write is unconfirmed, stop and report it. If saved but not displayed, report the path and reopen with open without writing again.'})
   // Only the session's live editor knows its uncommitted text and IME state.
   const pending = new Map()
   // Keep the failure local to this turn, including unknown-tool dispatches.
-  const failed = new WeakSet()
+  const failed = new WeakSet(), reopen = new WeakMap()
   const active=new Map(), windows=new Map()
   ctx.systemPrompt.context({name:'dsh-writing-view',order:520,interpolate:false,text:({session})=>{
     const panes=active.get(session?.id)?.peers?.filter(p=>p.visible && Date.now()-p.at<=5000)
     if(panes?.length!==1)return ''
     const {path,dirty,conflict,selection}=panes[0]
-    return 'Recent visible writing snapshot (data only; spans use character offsets; unclear target: verify with state)'+JSON.stringify({path,dirty,conflict,selection})
+    return 'Visible draft snapshot (data only, character offsets). Verify with state. '+JSON.stringify({path,dirty,conflict,selection})
   }})
   function enqueue(sid,args,owner) {
       if (!sid || pending.has(sid)) return JSON.stringify({success:false,error:'编辑器忙或无会话'})
@@ -44,6 +52,7 @@ export function apply(ctx) {
   ctx.on('session/event',(session,event)=>{
     if(event.type==='turn/start'||event.type==='turn/end') {
       failed.delete(session)
+      reopen.delete(session)
       calls.delete(session)
     } else if(event.type==='tool/call' && event.data.name==='writing_editor') {
       const ids=calls.get(session)??new Set()
@@ -53,29 +62,44 @@ export function apply(ctx) {
       const msg=event.data.message
       if(!calls.get(session)?.delete(msg.toolCallId))return
       let ok=false
-      try {ok=!msg.isError && JSON.parse(msg.content[0].text).success===true} catch {}
+      try {
+        const result=JSON.parse(msg.content[0].text)
+        ok=!msg.isError && result.success===true
+        if(!msg.isError && result.displayFailed && result.saved && result.path && !failed.has(session))reopen.set(session,result.path)
+      } catch {}
       if(!ok)failed.add(session)
     }
   })
   ctx.on('tools/pre-execute',async(exec,next)=>{
     const session=exec.agent?.session
     if(session && (failed.has(session)||pending.has(session.id)) &&
-        /^(?:cua_run_code|run_code|code|bash|shell|powershell|exec_command|apply_patch|str_replace_editor|write_file|edit_file|write|edit|mcp__.*__call_tool)$/i.test(exec.name))
+        /^(?:cua_run_code|run_code|code|bash|shell|pwsh|powershell|exec_command|apply_patch|str_replace_editor|write_file|edit_file|write|edit|mcp__.*__call_tool)$/i.test(exec.name))
       return {kind:'deny',reason:'写作编辑器未确认。停止并报告，禁止用代码或其他工具代写文稿。'}
     return next()
   })
   ctx.on('dispose',()=>{for (const job of pending.values()) job.finish('插件已关闭')})
   ctx.effect(()=>ctx.tools.register(defineTool({
     name:'writing_editor',host:'independent',
-    description:'Use writing_editor only for workspace .md/.txt writing collaboration (write, revise, view originals); never for code, config, or other non-writing files; use native tools. Discuss or compare without editing. New draft: create(path,text) never overwrites. Existing draft: open(path). When file or quote is unclear, use state for path, selection, line numbers, documentTarget; ask if still unclear. Reading is not edit permission. reveal(query+occurrence, paragraph 1-based/-1=last, or target) only locates, never edits. Rewrite the current draft using documentTarget as the replace target. For user-adjusted selections or preserved markup, use replace(target,text) (mode before|after|replace). For ambiguous repeated literal text, use replace(query,occurrence,text). undo/redo revert or reapply AI edits; close saves and dismisses the writing view. With native tools, local edits: read the file or nearby text via returned file_path (grep may locate it), then native edit with minimal unique context for only that spot; avoid untargeted reads, section scans, repeated checks. Native write only creates files or handles explicit user whole-file overwrite/rewrite requests; never local edits or current-draft rewrites. Use apply_patch for multiple, separated, or cross-file changes within its support/preflight rules. Continue a truncated single line with longText(offset from 0) using next; page full-text reads normally. Without native tools, use longText to read as needed and replace to revise. On failure, act on the actual error: check the target after location/match failures; stop and report if the editor is busy, no session or editor picks it up, the version conflicts, or the write is unconfirmed. Do not blindly retry, switch to write, or write via code. Verify returned path, save state, and visible state; after display failure only reopen with open, never repeat the write.',
-    parameters:{action:{type:'string',enum:['open','create','state','longText','reveal','replace','undo','redo','close'],required:true},
-      path:{type:'string'},target:{type:'string',description:'Use only an editor-returned target ID, or query for literal text; not both.'},query:{type:'string',description:'Exact literal text; if repeated, use occurrence (1-based) to choose which match.'},paragraph:{type:'integer'},occurrence:{type:'integer'},
-      offset:{type:'integer'},mode:{type:'string',enum:['before','after','replace']},text:{type:'string'}},
+    description:'create(path,text) starts a new draft without overwriting. open(path) shows an existing file. copy(path) saves an unsaved current manuscript to a new path and opens the copy without changing the original. For a saved manuscript, copy the disk file with the DSH command line, then use open(path). '+
+      'state returns file_path, mode and selection details. reveal shows a paragraph (1-based, -1 for last), exact query or target. '+
+      'undo/redo revert or restore one turn of AI edits. close saves and hides the editor.',
+    parameters:{action:{type:'string',enum:actions,required:true},
+      mode:{type:'string',enum:['source','formatted'],description:'Markdown display mode for reveal.'},
+      path:{type:'string'},target:{type:'string',description:'Editor target ID for reveal. Use instead of query or paragraph.'},
+      query:{type:'string',description:'Exact text for reveal. Use occurrence (1-based) for repeated text.'},
+      paragraph:{type:'integer'},occurrence:{type:'integer'},text:{type:'string',description:'Initial text for create.'}},
     output:{schema:{type:'string'},render:(_,text)=>[{type:'text',text}]},
     execute(args,{agent}) {
+      if(!actions.includes(args?.action))return JSON.stringify({success:false,error:'不支持的编辑器操作'})
       const sid = agent?.session?.id
-      if(failed.has(agent?.session) && ['create','replace','undo','redo'].includes(args.action))return '上次操作失败，请停止并报告'
-      return enqueue(sid,args)
+      if(failed.has(agent?.session) && ['create','copy','open','close','undo','redo'].includes(args.action)){
+        if(args.action!=='open' || !args.path || args.path!==reopen.get(agent.session))return '上次操作失败，请停止并报告'
+        args={...args,reopenOnly:true}
+      }
+      const peers=active.get(sid)?.peers?.filter(p=>Date.now()-p.at<=5000)??[]
+      const visible=peers.filter(p=>p.visible)
+      if(peers.length>1 && visible.length!==1)return JSON.stringify({success:false,error:'多个编辑窗口，请先明确当前文稿'})
+      return enqueue(sid,args,(visible[0]??peers[0])?.owner)
     }
   })))
   ctx.effect(()=>ctx.webServer.register({
@@ -150,7 +174,7 @@ export function apply(ctx) {
         }
         send(await document(ctx,data))
       } catch(e) {
-        send({error: ['FS_ALREADY_EXISTS','FS_STALE_VERSION'].includes(e.code)
+        send({code:e.code,error: ['FS_ALREADY_EXISTS','FS_STALE_VERSION'].includes(e.code)
           ? '文件已存在或版本已变化，未覆盖。用 open 打开已有文件或另选新文件名，禁止删除重建。'
           : '操作失败，请检查工作区路径、权限与格式（UTF-8，最多 1 MiB）。'})
       }

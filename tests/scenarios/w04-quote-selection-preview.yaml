@@ -27,5 +27,13 @@ steps:
       - {wait: 500}
     expect:
       ui:
-        - {text: 电话里就只剩下电，这是后半部分。…, exact: false}
+        - {scope: composer, text: 电话里就只剩下电，这是后半部分。…, exact: false}
       unchanged: [摘录.md]
+  - say: 复述我引用的两行，先不要改动。
+    script: []
+    reply: "引用原文是电话里就只剩下电，这是后半部分。\n第二行，末尾验证"
+    expect:
+      quote: "电话里就只剩下电，这是后半部分。\n第二行，末尾验证"
+      unchanged: [摘录.md]
+      ui:
+        - {scope: main, text: 引用原文是电话里, exact: false}

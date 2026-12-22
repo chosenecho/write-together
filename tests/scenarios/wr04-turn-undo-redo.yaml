@@ -1,0 +1,60 @@
+id: writing-WR04-turn-undo-redo
+title: 同轮改首尾，手改中段，工具栏整轮撤销后对话重做
+plugins: [writing]
+covers: [W05, W06, W07]
+steps:
+  - say: 新建三段短文 渡口.md，在旁边展开。
+    script:
+      - {tool: writing_editor, args: {action: create, path: 渡口.md, text: &draft "天亮了。\n\n我在岸边等。\n\n船来了。"}}
+    expect:
+      tools:
+        - {name: writing_editor, args: {action: create}, result_contains: ['"saved":true']}
+      ui:
+        - {role: textbox, name: 写作正文, contains: 我在岸边等。}
+      files:
+        渡口.md: {equals: *draft}
+  - say: 给开头和结尾各添一点细节，保留中间一段。
+    script:
+      - {tool: read, args: {file_path: 渡口.md}}
+      - {tool: edit, args: {file_path: 渡口.md, old_string: 天亮了。, new_string: 晨光照亮了渡口。}}
+      - {tool: read, args: {file_path: 渡口.md}}
+      - {tool: edit, args: {file_path: 渡口.md, old_string: 船来了。, new_string: 渡船从雾里驶来。}}
+    expect:
+      tools:
+        - {name: read, result_contains: [天亮了。]}
+        - {name: edit, args: {old_string: 天亮了。}}
+        - {name: read, result_contains: [晨光照亮了渡口。, 船来了。]}
+        - {name: edit, args: {old_string: 船来了。}}
+      ui:
+        - {role: textbox, name: 写作正文, contains: 晨光照亮了渡口。}
+        - {role: textbox, name: 写作正文, contains: 渡船从雾里驶来。}
+      files:
+        渡口.md: {equals: "晨光照亮了渡口。\n\n我在岸边等。\n\n渡船从雾里驶来。"}
+  - do:
+      - {click: {role: button, name: 源码}}
+      - {select_source: 我在岸边等。, replace_with: 我提着行李在岸边等父亲。}
+    expect:
+      ui: &revised
+        - {role: textbox, name: 写作正文, contains: 晨光照亮了渡口。}
+        - {role: textbox, name: 写作正文, contains: 我提着行李在岸边等父亲。}
+        - {role: textbox, name: 写作正文, contains: 渡船从雾里驶来。}
+      files:
+        渡口.md: {equals: &saved "晨光照亮了渡口。\n\n我提着行李在岸边等父亲。\n\n渡船从雾里驶来。"}
+  - do:
+      - {click: {role: button, name: 撤销 AI 修改}}
+    expect:
+      ui:
+        - {role: textbox, name: 写作正文, contains: 天亮了。}
+        - {role: textbox, name: 写作正文, contains: 我提着行李在岸边等父亲。}
+        - {role: textbox, name: 写作正文, contains: 船来了。}
+      files:
+        渡口.md: {equals: "天亮了。\n\n我提着行李在岸边等父亲。\n\n船来了。"}
+  - say: 重做刚才撤销的首尾两处修改。
+    script:
+      - {tool: writing_editor, args: {action: redo}}
+    expect:
+      tools:
+        - {name: writing_editor, args: {action: redo}, result_contains: ['"success":true', '"canUndo":true', '"canRedo":false']}
+      ui: *revised
+      files:
+        渡口.md: {equals: *saved}

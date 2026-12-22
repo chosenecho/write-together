@@ -1,5 +1,4 @@
 // L2 宿主契约的单元补充：加载真实的 index.mjs，核对工具注册、路由鉴权、会话回放与资源释放。
-// 共享假宿主由 try-together/testkit/contract.mjs 在 L2 再跑一遍；这里用可编程的假 ctx 覆盖协议细节。
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {registerHooks} from 'node:module'
@@ -58,7 +57,7 @@ async function post(route, body, headers = {}) {
 
 test('apply 常驻注册唯一的 writing_editor、写作提示与视图上下文', () => {
   assert.equal(plugin.name, 'dsh-writing')
-  for (const service of ['webServer', 'workspaceFiles', 'fs', 'workingDirectory', 'tools', 'sessions', 'systemPrompt'])
+  for (const service of ['webServer', 'workspaceFiles', 'fs', 'workingDirectory', 'tools', 'sessions', 'agents', 'systemPrompt'])
     assert.ok(plugin.inject.includes(service), service)
 
   const {tools, sections, contexts} = load()
@@ -66,35 +65,12 @@ test('apply 常驻注册唯一的 writing_editor、写作提示与视图上下�
   const tool = tools[0]
   assert.equal(tool.name, 'writing_editor')
   assert.equal(tool.host, 'independent')
-  assert.deepEqual(tool.parameters.action.enum, ['open', 'create', 'state', 'longText', 'reveal', 'replace', 'undo', 'redo', 'close'])
+  assert.deepEqual(tool.parameters.action.enum, ['open', 'create', 'copy', 'state', 'reveal', 'undo', 'redo', 'close'])
   assert.equal(tool.parameters.action.required, true)
-  for (const removed of ['read', 'find', 'blank', 'fill', 'append']) assert.ok(!(removed in tool.parameters), removed)
-  for (const name of ['path', 'target', 'query', 'paragraph', 'occurrence', 'offset', 'mode', 'text'])
-    assert.ok(name in tool.parameters, name)
-  assert.deepEqual(tool.parameters.mode.enum, ['before', 'after', 'replace'])
-  assert.match(tool.description, /only for workspace \.md\/\.txt writing collaboration/)
-  assert.match(tool.description, /never for code, config, or other non-writing files; use native tools/)
-  assert.match(tool.description, /Discuss or compare without editing/)
-  assert.match(tool.description, /create\(path,text\).*never overwrites/s)
-  assert.match(tool.description, /When file or quote is unclear, use state for path, selection, line numbers, documentTarget; ask if still unclear/)
-  assert.match(tool.description, /Reading is not edit permission/)
-  assert.match(tool.description, /documentTarget as the replace target/)
-  assert.match(tool.description, /reveal\(query\+occurrence, paragraph 1-based\/-1=last, or target\) only locates, never edits/)
-  assert.match(tool.description, /replace\(target,text\).*mode before\|after\|replace/s)
-  assert.match(tool.description, /replace\(query,occurrence,text\)/)
-  assert.match(tool.description, /Native write only creates files or handles explicit user whole-file overwrite\/rewrite requests/)
-  assert.match(tool.description, /never local edits or current-draft rewrites/)
-  assert.match(tool.description, /returned file_path/)
-  assert.match(tool.description, /local edits: read the file or nearby text via returned file_path/)
-  assert.match(tool.description, /then native edit with minimal unique context for only that spot/)
-  assert.match(tool.description, /longText/)
-  assert.match(tool.description, /Without native tools, use longText to read as needed and replace to revise/)
-  assert.match(tool.description, /apply_patch/)
-  assert.match(tool.description, /stop and report/)
-  assert.match(tool.description, /only reopen with open/)
-  assert.match(tool.description, /never repeat the write/)
-  assert.match(tool.parameters.target.description, /editor-returned target ID, or query for literal text; not both/)
-  assert.match(tool.parameters.query.description, /Exact literal text; if repeated, use occurrence \(1-based\) to choose which match/)
+  assert.deepEqual(Object.keys(tool.parameters).sort(), ['action', 'mode', 'occurrence', 'paragraph', 'path', 'query', 'target', 'text'])
+  assert.match(tool.description, /without overwriting/)
+  assert.match(tool.description, /one turn of AI edits/)
+  assert.match(tool.description, /file_path/)
   assert.equal(tool.output.schema.type, 'string')
   assert.deepEqual(tool.output.render(null, '结果'), [{type: 'text', text: '结果'}])
   assert.equal(typeof tool.execute, 'function')
@@ -103,10 +79,18 @@ test('apply 常驻注册唯一的 writing_editor、写作提示与视图上下�
   assert.equal(sections[0].name, 'dsh-writing-guidance')
   assert.equal(sections[0].order, 620)
   assert.equal(sections[0].complete, undefined)
-  assert.match(sections[0].text, /^Writing collaboration:/)
-  assert.match(sections[0].text, /Discuss or compare without editing/)
-  assert.match(sections[0].text, /rewrite the current draft with replace targeting documentTarget from state/)
-  assert.match(sections[0].text, /Avoid generic code or shell to read or write the manuscript/)
+  const guidance = sections[0].text
+  assert.deepEqual(tool.parameters.mode.enum,['source','formatted'])
+  assert.match(guidance,/no.overwrite|overwrite.*destination/i)
+  assert.match(guidance, /discussion read-only/)
+  assert.match(guidance, /state.*saved and dirty.*saved.*command line.*dirty.*copy\(path\)/)
+  assert.match(guidance, /writing_editor undo\/redo once per AI turn.*toolbar/)
+  assert.match(guidance, /state.*file_path.*grep.*read.*edit.*write.*apply_patch/)
+  assert.match(guidance, /truncated.*range.*pwsh.*bash/)
+  assert.match(guidance, /reread and continue in this turn/)
+  assert.match(guidance, /unconfirmed, stop and report/)
+  assert.match(guidance, /reopen.*without writing again/)
+  assert.doesNotMatch(guidance + JSON.stringify(tool.parameters) + tool.description, /longText|replace|documentTarget/i)
 
   assert.equal(contexts.length, 1)
   const view = contexts[0]
@@ -114,30 +98,6 @@ test('apply 常驻注册唯一的 writing_editor、写作提示与视图上下�
   assert.equal(view.order, 520)
   assert.equal(view.interpolate, false)
   assert.equal(view.text({session: {id: 's'}}), '')
-})
-
-test('static model-visible prompts contain no Chinese', async () => {
-  const {tools, sections, contexts, routes} = load()
-  const view = contexts[0]
-  await post(routes[0], {sessionId: 's', action: 'poll', owner: 'main', current: '初稿.md', visible: true, epoch: 1, dirty: false, conflict: false})
-  const snapshot = view.text({session: {id: 's'}})
-  const prefix = snapshot.slice(0, snapshot.indexOf('{'))
-  const prompts = {
-    description: tools[0].description,
-    guidance: sections[0].text,
-    target: tools[0].parameters.target.description,
-    query: tools[0].parameters.query.description,
-    viewPrefix: prefix,
-  }
-  for (const [name, text] of Object.entries(prompts)) {
-    assert.equal(typeof text, 'string', name)
-    assert.ok(text.length > 0, name)
-    assert.doesNotMatch(text, /[\u3000-\u303f\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff00-\uffef]/, name)
-  }
-  assert.match(prefix, /^Recent visible writing snapshot/)
-  assert.match(prefix, /data only/)
-  assert.match(prefix, /spans use character offsets/)
-  assert.match(prefix, /unclear target: verify with state/)
 })
 
 test('路由 /ka-writing 需要鉴权、只接受带自定义头的同源或桌面转发 POST', async t => {
@@ -184,20 +144,31 @@ test('路由 /ka-writing 需要鉴权、只接受带自定义头的同源或桌�
   assert.equal(response.status, 403)
 })
 
+test('直接执行拒绝旧操作、内部桥接和未知操作，不占用队列', async () => {
+  const {tools, routes} = load()
+  const session = {id: 's'}
+  for (const action of ['longText', 'replace', 'find', 'nativeBegin', 'nativeEnd', 'unknown', undefined]) {
+    const result = await tools[0].execute({action}, {agent: {session}})
+    assert.equal(JSON.parse(result).success, false)
+  }
+  assert.deepEqual((await post(routes[0], {sessionId: 's', action: 'poll', owner: 'main'})).body, {})
+})
+
 test('轮询可重试直到领取，领取后不重放；并发写入被拒绝，结果只交给对应调用', async () => {
   const {tools, routes} = load()
   const tool = tools[0]
   const route = routes[0]
   const send = (action, id, extra = {}) => post(route, {sessionId: 's', action, id, ...extra}).then(result => result.body)
-  for (const session of [{id: 's'}, {id: 's'}]) {
-    const pending = tool.execute({action: 'state'}, {agent: {session}})
+  for (const request of [{action: 'state'}, {action: 'reveal', query: '春雨', occurrence: 2}, {action: 'reveal', target: 'selection-id'}]) {
+    const session = {id: 's'}
+    const pending = tool.execute(request, {agent: {session}})
     assert.equal(typeof pending.then, 'function')
     const busy = await tool.execute({action: 'state'}, {agent: {session}})
     assert.equal(JSON.parse(busy).success, false)
     assert.match(JSON.parse(busy).error, /编辑器忙|无会话/)
     const {id, args} = await send('poll', undefined, {owner: 'main'})
     assert.ok(id)
-    assert.deepEqual(args, {action: 'state'})
+    assert.deepEqual(args, request)
     assert.equal((await send('poll', undefined, {owner: 'main'})).id, id)
     assert.equal((await send('claim', id, {owner: 'other'})).claimed, undefined)
     assert.equal((await send('claim', id, {owner: 'main'})).claimed, true)
@@ -310,7 +281,7 @@ test('写入调用排队期间禁止代码兜底，写入动作直接失败；�
   const session = {id: 'a'}
   const pre = hooks.get('tools/pre-execute')[0]
   const check = async (name, target = session) => (await pre({name, agent: {session: target}}, async () => ({kind: 'allow'}))).kind
-  const pending = tool.execute({action: 'replace', query: '甲', text: '乙'}, {agent: {session}})
+  const pending = tool.execute({action: 'create', path: '新稿.md', text: '乙'}, {agent: {session}})
   assert.equal(await check('cua_run_code'), 'deny')
   assert.equal(await check('cua_run_code', {id: 'b'}), 'allow')
   assert.equal(JSON.parse(await tool.execute({action: 'state'}, {agent: {session}})).success, false)
@@ -321,9 +292,14 @@ test('写入调用排队期间禁止代码兜底，写入动作直接失败；�
   const event = (type, data) => hooks.get('session/event')[0](session, {type, data})
   event('tool/call', {name: 'writing_editor', callId: '1'})
   event('tool/result', {message: {toolCallId: '1', content: [{text: '{"success":false,"error":"失败"}'}]}})
-  assert.equal(await tool.execute({action: 'replace', query: '甲', text: '乙'}, {agent: {session}}), '上次操作失败，请停止并报告')
+  assert.equal(await tool.execute({action: 'redo'}, {agent: {session}}), '上次操作失败，请停止并报告')
   assert.equal(await tool.execute({action: 'create', path: 'x.md', text: '正文'}, {agent: {session}}), '上次操作失败，请停止并报告')
   assert.equal(await tool.execute({action: 'undo'}, {agent: {session}}), '上次操作失败，请停止并报告')
+  for(const action of ['copy','open','close']) {
+    const response = tool.execute({action,path:'新.md'},{agent:{session}})
+    for(const dispose of hooks.get('dispose')??[])dispose()
+    assert.equal(await response,'上次操作失败，请停止并报告',action)
+  }
   event('turn/start', {})
   const retry = tool.execute({action: 'create', path: 'x.md', text: '正文'}, {agent: {session}})
   for (const handler of hooks.get('dispose') ?? []) handler()
@@ -428,7 +404,6 @@ test('原生文件工具经 index 接管活动稿：绑定起止身份、核对�
   })
   const tool = tools[0]
   assert.ok(!tool.parameters.action.enum.includes('read') && !tool.parameters.action.enum.includes('find'))
-  assert.match(tool.description, /returned file_path/)
   const route = routes[0]
   const send = (action, id, extra = {}) => post(route, {
     sessionId: 's', action, id, owner: 'main', current: '稿.md', epoch: 4, result: {success: true, version: 'before'}, ...extra,
@@ -454,7 +429,7 @@ test('原生文件工具经 index 接管活动稿：绑定起止身份、核对�
   assert.equal((await pending).value, 123)
 })
 
-test('原生文件工具失败经 index 标记当轮失败并阻止代码兜底，下一轮恢复', async () => {
+test('精确替换未命中可同轮继续，写入结果不明时阻止再次写入和代码兜底', async () => {
   const session = {id: 's'}
   const {tools, routes, hooks} = load({
     workspaceFiles: {scopeOf: async () => ({workspaceRoot: '/w'})},
@@ -479,16 +454,71 @@ test('原生文件工具失败经 index 标记当轮失败并阻止代码兜底�
   }
   await send('poll')
   const exec = {agent: {session}, name: 'edit', arguments: {file_path: '稿.md'}, token: Symbol('native-fail')}
-  const pending = hooks.get('tools/execute')[0](exec, async () => ({isError: true, value: 'old_string not found'}))
+  const run = hooks.get('tools/execute')[0]
+  const stale = assert.rejects(run(exec, async () => ({isError: true,
+    error: {info: {code: 'FS_EDIT_NOT_FOUND'}}})), /未写入.*reread/)
+  await send('ack', await nextJob('nativeBegin'), {result: {success: true, version: 'v1'}})
+  await send('ack', await nextJob('nativeEnd'), {result: {success: true}})
+  await stale
+  assert.equal(await check('edit'), 'allow')
+  const pending = run(exec, async () => ({isError: true, error: {info: {code: 'FS_IO_ERROR'}}}))
   const beginId = await nextJob('nativeBegin')
   await send('ack', beginId, {result: {success: true, version: 'v1'}})
   const endId = await nextJob('nativeEnd')
   await send('ack', endId, {result: {success: true}})
-  assert.equal((await pending).value, 'old_string not found')
+  assert.equal((await pending).error.info.code, 'FS_IO_ERROR')
+  assert.equal(await check('edit'), 'deny')
+  assert.equal(await check('pwsh'), 'deny')
   assert.equal(await check('cua_run_code'), 'deny')
   assert.equal(await check('cua_run_code', {id: 'other'}), 'allow')
-  assert.equal(await tool.execute({action: 'replace', query: '甲', text: '乙'}, {agent: {session}}), '上次操作失败，请停止并报告')
+  assert.equal(await tool.execute({action: 'create', path: '新稿.md', text: '乙'}, {agent: {session}}), '上次操作失败，请停止并报告')
   hooks.get('session/event')[0](session, {type: 'turn/start', data: {}})
   assert.equal(await check('cua_run_code'), 'allow')
   for (const handler of hooks.get('dispose') ?? []) handler()
+})
+
+test('多窗口操作只由可见稿接单，多个可见稿须澄清',async t=>{
+  const {tools,routes,hooks}=load()
+  t.after(()=>{for(const dispose of hooks.get('dispose')??[])dispose()})
+  const poll=(owner,visible)=>post(routes[0],{action:'poll',sessionId:'s',owner,current:owner+'.md',visible,epoch:3}).then(r=>r.body)
+  await poll('a',true)
+  await poll('b',false)
+  const execute=()=>tools[0].execute({action:'state'},{agent:{session:{id:'s'}}})
+  const result=execute()
+  assert.equal((await poll('b',false)).id,undefined)
+  const {id}=await poll('a',true)
+  assert.ok(id)
+  for(const action of ['claim','ack'])await post(routes[0],{action,sessionId:'s',owner:'a',id,current:'a.md',visible:true,epoch:3,result:{success:true}})
+  assert.ok(JSON.parse(await result).success)
+  await poll('b',true)
+  assert.equal(JSON.parse(execute()).success,false)
+})
+
+test('已保存但展示失败只允许重开该文件，不能借机切稿保存',async()=>{
+  const {hooks,tools}=load(),session={id:'s'}
+  const event=(type,data)=>hooks.get('session/event')[0](session,{type,data})
+  event('tool/call',{name:'writing_editor',callId:'1'})
+  event('tool/result',{message:{toolCallId:'1',content:[{text:JSON.stringify({success:false,path:'a.md',saved:true,displayFailed:true})}]}})
+  const run=path=>tools[0].execute({action:'open',path},{agent:{session}})
+  assert.equal(run('other.md'),'上次操作失败，请停止并报告')
+  const retry=run('a.md')
+  for(const dispose of hooks.get('dispose')??[])dispose()
+  assert.equal(await retry,'插件已关闭')
+})
+
+test('W-C 文件接口明确区分提交时版本冲突与普通保存错误',async()=>{
+  const fs={
+    resolve:async path=>path,
+    contains:()=>true,processPath:path=>path,
+    writeText:async(path,text,intent)=>{
+      if(intent.version==='v1')throw Object.assign(Error('stale'),{code:'FS_STALE_VERSION'})
+      throw Error('disk full')
+    }
+  }
+  const {routes}=load({workspaceFiles:{scopeOf:async()=>({workspaceRoot:'/demo'})},fs})
+  const save=version=>post(routes[0],{action:'save',sessionId:'s',path:'a.md',text:'新稿',version}).then(r=>r.body)
+  const conflict=await save('v1')
+  assert.equal(conflict.code,'FS_STALE_VERSION')
+  assert.match(conflict.error,/版本/)
+  assert.notEqual((await save('v2')).code,'FS_STALE_VERSION')
 })

@@ -1,0 +1,230 @@
+id: writing-WR05-draft-management
+title: 多稿切换、对话与界面另存和草稿保留
+plugins: [writing]
+covers: [W01, W08, W09, W10]
+steps:
+  - say: 新建一篇短稿，保存为原稿.md，在旁边展开。正文只写“原稿保留”。
+    script:
+      - {tool: writing_editor, args: {action: create, path: 原稿.md, text: 原稿保留}}
+    expect:
+      tools:
+        - {name: writing_editor, args: {action: create}, result_contains: ['"saved":true']}
+      ui:
+        - {role: textbox, name: 写作正文, contains: 原稿保留}
+      files:
+        原稿.md: {equals: 原稿保留}
+
+  - say: 查询当前文稿状态，不要修改或保存正文。
+    script:
+      - {tool: writing_editor, args: {action: state}}
+    expect:
+      tools:
+        - {name: writing_editor, args: {action: state}, result_contains: ['"saved":true']}
+      no_save: [原稿.md]
+      unchanged: [原稿.md]
+
+  - do:
+      - sequence:
+          - {fill: {role: textbox, name: 写作正文}, value: 原稿保留-界面未保存}
+          - {click: {role: button, name: 另存副本}}
+          - {fill: {role: textbox, name: 副本文件名}, prefill: 原稿-副本.md, value: 界面未保存副本.md}
+          - {dirty_check: {path: 原稿.md, disk: 原稿保留}}
+          - {click: {role: button, name: 确认}}
+    expect:
+      no_save: [原稿.md]
+      unchanged: [原稿.md]
+      ui:
+        - {text: 界面未保存副本.md}
+        - {scope: footer, role: status, contains: 已保存}
+        - {role: textbox, name: 写作正文, contains: 原稿保留-界面未保存}
+      files:
+        原稿.md: {equals: 原稿保留}
+        界面未保存副本.md: {equals: 原稿保留-界面未保存}
+
+  - do:
+      - {wait: 900}
+    expect:
+      ui:
+        - {role: textbox, name: 写作正文, contains: 原稿保留-界面未保存}
+      files:
+        原稿.md: {equals: 原稿保留}
+        界面未保存副本.md: {equals: 原稿保留-界面未保存}
+
+  - do:
+      - {fill: {role: textbox, name: 写作正文}, value: 对话正文}
+      - {wait: 900}
+    expect:
+      ui:
+        - {role: textbox, name: 写作正文, contains: 对话正文}
+      files:
+        界面未保存副本.md: {equals: 对话正文}
+
+  - say: 通过对话另存当前文稿为对话副本.md。
+    script:
+      - {tool: writing_editor, args: {action: state}}
+      - tool: pwsh
+        args:
+          description: Copy without overwriting
+          workdir: "$WORKSPACE"
+          command: >-
+            $ErrorActionPreference = 'Stop'; [System.IO.File]::Copy((Join-Path $PWD '界面未保存副本.md'), (Join-Path $PWD '对话副本.md'), $false); Write-Output 'COPY_OK'
+      - {tool: writing_editor, args: {action: open, path: 对话副本.md}}
+    expect:
+      tools:
+        - {name: writing_editor, args: {action: state}, result_contains: ['"saved":true']}
+        - {name: pwsh, result_contains: [COPY_OK]}
+        - {name: writing_editor, args: {action: open}, result_contains: ['"success":true', '"path":"对话副本.md"']}
+      ui:
+        - {text: 对话副本.md}
+        - {scope: footer, role: status, contains: 已保存}
+        - {role: textbox, name: 写作正文, contains: 对话正文}
+      files:
+        界面未保存副本.md: {equals: 对话正文}
+        对话副本.md: {equals: 对话正文}
+
+  - say: 通过对话把当前已保存稿复制为已同步副本.md，再打开副本。
+    script:
+      - {tool: writing_editor, args: {action: state}}
+      - tool: pwsh
+        args:
+          description: Copy without overwriting
+          workdir: "$WORKSPACE"
+          command: >-
+            $ErrorActionPreference = 'Stop'; [System.IO.File]::Copy((Join-Path $PWD '对话副本.md'), (Join-Path $PWD '已同步副本.md'), $false); Write-Output 'COPY_OK'
+      - {tool: writing_editor, args: {action: open, path: 已同步副本.md}}
+    expect:
+      tools:
+        - {name: writing_editor, args: {action: state}, result_contains: ['"saved":true']}
+        - {name: pwsh, result_contains: [COPY_OK]}
+        - {name: writing_editor, args: {action: open}, result_contains: ['"success":true', '"path":"已同步副本.md"']}
+      ui:
+        - {text: 已同步副本.md}
+        - {scope: footer, role: status, contains: 已保存}
+        - {role: textbox, name: 写作正文, contains: 对话正文}
+      files:
+        对话副本.md: {equals: 对话正文}
+        已同步副本.md: {equals: 对话正文}
+
+  - do:
+      - {fill: {role: textbox, name: 写作正文}, value: 自动保存后正文}
+      - {wait: 900}
+    expect:
+      ui:
+        - {role: textbox, name: 写作正文, contains: 自动保存后正文}
+      files:
+        已同步副本.md: {equals: 自动保存后正文}
+
+  - do:
+      - {click: {role: button, name: 另存副本}}
+      - {fill: {role: textbox, name: 副本文件名}, prefill: 已同步副本-副本.md, value: 界面已保存副本.md}
+      - {click: {role: button, name: 确认}}
+    expect:
+      ui:
+        - {text: 界面已保存副本.md}
+        - {scope: footer, role: status, contains: 已保存}
+        - {role: textbox, name: 写作正文, contains: 自动保存后正文}
+      files:
+        已同步副本.md: {equals: 自动保存后正文}
+        界面已保存副本.md: {equals: 自动保存后正文}
+
+  - say: 再写一篇，保存为第二篇.md，正文只写“第二篇内容”，不要改动其他文稿。
+    script:
+      - {tool: writing_editor, args: {action: create, path: 第二篇.md, text: 第二篇内容}}
+    expect:
+      tools:
+        - {name: writing_editor, args: {action: create}, result_contains: ['"saved":true']}
+      ui:
+        - {role: textbox, name: 写作正文, contains: 第二篇内容}
+      files:
+        第二篇.md: {equals: 第二篇内容}
+        原稿.md: {equals: 原稿保留}
+        界面已保存副本.md: {equals: 自动保存后正文}
+
+  - say: 回到原稿.md，不要修改它。
+    script:
+      - {tool: writing_editor, args: {action: open, path: 原稿.md}}
+    expect:
+      tools:
+        - {name: writing_editor, args: {action: open}, result_contains: ['"success":true']}
+      ui:
+        - {role: textbox, name: 写作正文, contains: 原稿保留}
+      files:
+        原稿.md: {equals: 原稿保留}
+        第二篇.md: {equals: 第二篇内容}
+
+  - do:
+      - {click: {role: button, name: 另存副本}}
+      - {fill: {role: textbox, name: 副本文件名}, prefill: 原稿-副本.md, value: 界面已保存副本.md}
+      - {click: {role: button, name: 确认}}
+    expect:
+      ui:
+        - {scope: dialog, role: alert, contains: 文件已存在或版本已变化}
+        - {role: textbox, name: 写作正文, contains: 原稿保留}
+      unchanged: [原稿.md, 界面已保存副本.md]
+
+  - do:
+      - {press: Escape}
+    expect:
+      ui:
+        - {role: dialog, name: 另存副本, state: hidden}
+        - {role: textbox, name: 写作正文, contains: 原稿保留}
+
+  - say: 把第一篇另存为收尾副本.md 并打开。
+    script:
+      - {tool: writing_editor, args: {action: state}}
+      - tool: pwsh
+        args:
+          description: Copy without overwriting
+          workdir: "$WORKSPACE"
+          command: >-
+            $ErrorActionPreference = 'Stop'; [System.IO.File]::Copy((Join-Path $PWD '原稿.md'), (Join-Path $PWD '收尾副本.md'), $false); Write-Output 'COPY_OK'
+      - {tool: writing_editor, args: {action: open, path: 收尾副本.md}}
+    expect:
+      tools:
+        - {name: writing_editor, result_contains: ['"saved":true', '"path":"原稿.md"']}
+        - {name: pwsh, result_contains: [COPY_OK]}
+        - {name: writing_editor, result_contains: ['"path":"收尾副本.md"', '"saved":true']}
+      ui:
+        - {text: 收尾副本.md}
+        - {role: textbox, name: 写作正文, contains: 原稿保留}
+      unchanged: [原稿.md, 第二篇.md]
+      files:
+        收尾副本.md: {equals: 原稿保留}
+  - say: 收起当前写作视图。
+    script:
+      - {tool: writing_editor, args: {action: close}}
+    expect:
+      tools:
+        - {name: writing_editor, args: {action: close}, result_contains: ['"closed":true']}
+      ui:
+        - {role: textbox, name: 写作正文, state: hidden}
+      files:
+        收尾副本.md: {equals: 原稿保留}
+        原稿.md: {equals: 原稿保留}
+        界面未保存副本.md: {equals: 对话正文}
+        对话副本.md: {equals: 对话正文}
+        已同步副本.md: {equals: 自动保存后正文}
+        界面已保存副本.md: {equals: 自动保存后正文}
+        第二篇.md: {equals: 第二篇内容}
+  - say: 重新打开收尾副本.md，我要继续写。
+    script:
+      - {tool: writing_editor, args: {action: open, path: 收尾副本.md}}
+    expect:
+      tools:
+        - {name: writing_editor, result_contains: ['"path":"收尾副本.md"', '"saved":true']}
+      ui:
+        - {text: 收尾副本.md}
+        - {role: textbox, name: 写作正文, contains: 原稿保留}
+      unchanged: [原稿.md, 第二篇.md, 收尾副本.md]
+  - do:
+      - {fill: {role: textbox, name: 写作正文}, value: 副本续写}
+      - {wait: 900}
+    expect:
+      ui:
+        - {role: textbox, name: 写作正文, contains: 副本续写}
+        - {scope: footer, role: status, contains: 已保存}
+      unchanged: [原稿.md, 第二篇.md]
+      files:
+        收尾副本.md: {equals: 副本续写}
+        原稿.md: {equals: 原稿保留}
+        第二篇.md: {equals: 第二篇内容}

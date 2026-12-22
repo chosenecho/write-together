@@ -1,0 +1,67 @@
+id: writing-wr05-dirty-copy
+title: 手改期间对话查询和另存，同轮核对副本、切回并收起
+plugins: [writing]
+covers: [W08, W09]
+steps:
+  - say: 创建并打开草稿.md。
+    script:
+      - {tool: writing_editor, args: {action: create, path: 草稿.md, text: &original "磁盘原文"}}
+    expect:
+      tools:
+        - {name: writing_editor, args: {action: create, path: 草稿.md}, result_contains: ['"saved":true']}
+      ui:
+        - {role: textbox, name: 写作正文, contains: 磁盘原文}
+      files:
+        草稿.md: {equals: *original}
+  - say: 把当前稿另存为新副本.md，核对后切回草稿.md 并收起。
+    during_claim: {path: 草稿.md, disk: 磁盘原文, text: 最新手改正文}
+    script:
+      - {tool: writing_editor, args: {action: state}}
+      - {tool: writing_editor, args: {action: copy, path: 新副本.md}}
+      - {tool: writing_editor, args: {action: state}}
+      - {tool: writing_editor, args: {action: open, path: 草稿.md}}
+      - {tool: writing_editor, args: {action: close}}
+    expect:
+      tools:
+        - {name: writing_editor, result_contains: ['"dirty":true', '"saved":false', '"path":"草稿.md"']}
+        - {name: writing_editor, result_contains: ['"success":true', '"path":"新副本.md"', '"saved":true']}
+        - {name: writing_editor, result_contains: ['"path":"新副本.md"', '"visible":true', '"dirty":false']}
+        - {name: writing_editor, result_contains: ['"success":true', '"path":"草稿.md"']}
+        - {name: writing_editor, result_contains: ['"success":true', '"closed":true']}
+      no_save: [草稿.md]
+      unchanged: [草稿.md]
+      ui:
+        - {role: textbox, name: 写作正文, state: hidden}
+      files:
+        草稿.md: {equals: 磁盘原文}
+        新副本.md: {equals: 最新手改正文}
+  - say: 重新打开新副本.md。
+    script:
+      - {tool: writing_editor, args: {action: open, path: 新副本.md}}
+    expect:
+      tools:
+        - {name: writing_editor, result_contains: ['"path":"新副本.md"', '"saved":true']}
+      ui:
+        - {text: 新副本.md}
+        - {role: textbox, name: 写作正文, contains: 最新手改正文}
+      unchanged: [草稿.md, 新副本.md]
+  - say: 尝试另存到草稿.md，若重名就停止。
+    script:
+      - {tool: writing_editor, args: {action: state}}
+      - tool: pwsh
+        args:
+          description: Check duplicate destination without overwriting
+          workdir: "$WORKSPACE"
+          command: >-
+            try { [System.IO.File]::Copy((Join-Path $PWD '新副本.md'), (Join-Path $PWD '草稿.md'), $false); Write-Output 'UNEXPECTED_COPY' } catch [System.IO.IOException] { if (!(Test-Path -LiteralPath '草稿.md')) { throw }; Write-Output 'DESTINATION_EXISTS' }
+      - {tool: writing_editor, args: {action: state}}
+    reply: 草稿.md 已存在，未覆盖。
+    expect:
+      tools:
+        - {name: writing_editor, result_contains: ['"saved":true', '"path":"新副本.md"']}
+        - {name: pwsh, result_contains: [DESTINATION_EXISTS]}
+        - {name: writing_editor, result_contains: ['"path":"新副本.md"']}
+      ui:
+        - {scope: main, text: 草稿.md 已存在，未覆盖。}
+        - {role: textbox, name: 写作正文, contains: 最新手改正文}
+      unchanged: [草稿.md, 新副本.md]

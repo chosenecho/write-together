@@ -1,14 +1,16 @@
 # Release checklist
 
+0.3.11 候选的验收结果和未验证项见[第五阶段验收记录](docs/acceptance-phase5.md)。
+
 ## Before tagging
 
-- Follow the series [release flow](https://github.com/ChosenEcho/try-together/blob/main/RELEASING.md): engineering regression runs automatically, all four real-model product acceptance cards are required, and real-model evaluations are optional observations rather than a release gate.
+- Run the full engineering regression and all core real-model scenarios in [this plugin’s test plan](docs/testing.md) against the same release candidate.
 - Confirm the package version, compatibility declaration, changelog, and MIT copyright holder.
 - Run npm ci --prefix markdown --ignore-scripts, npm run build:editor, and npm test.
 - Confirm bundle.js matches the source build and retains all third-party license comments.
 - Install from the public GitHub package with the official dsh plugin command when available. Use a clean, isolated Harness Web profile.
 - Verify the bundle loads, writing_editor stays registered across topic changes, and discussion alone never changes a file.
-- Verify create, open, save, quote, locate, replace, undo, redo, conflict handling, and plugin disable behavior with a synthetic document.
+- Verify create, open, save, quote, locate, edit, undo, redo, conflict handling, and plugin disable behavior with a synthetic document.
 - Record each step, environment, observed result, and remaining limitation. Keep model-driven behavior evidence separate from mock tests.
 - Review the release archive for credentials, user documents, local paths, caches, and unrelated project files.
 

@@ -1,9 +1,7 @@
-// L1 单元测试：在隔离的假浏览器里运行要发布的 client.js，只使用合成文稿。
-// 行为编号对应 docs/product-design.md 的 W01–W10；真实宿主与模型行为由 tests/scenarios 和验收卡另验。
+// Exercise the editor directly with synthetic manuscripts and an in-memory host.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {createWorkspace, createText} from './tests/helpers/client-harness.mjs'
-import {layout, replacement} from './markdown/layout.mjs'
+import {createWorkspace, createText, nativeWrite} from './tests/helpers/client-harness.mjs'
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 const doc = (text = '正文', path = '父亲.md') => ({action: 'create', path, text})
@@ -35,7 +33,7 @@ test('W01 新建文稿写入工作区，返回路径、字符数、保存与展�
   assert.equal(result.visible, false)
   assert.equal(result.canUndo, false)
   assert.equal(result.canRedo, false)
-  assert.equal(typeof result.documentTarget, 'string')
+  assert.ok(!('documentTarget' in result))
   assert.equal(control.disk('父亲.md'), '第一段\n\n第二段')
   assert.equal(m.snapshot().status, '已保存')
   assert.equal(m.snapshot().dirty, false)
@@ -84,10 +82,10 @@ test('W01 重名不覆盖原件；open 打开已有稿，带正文的 open 被�
   assert.equal(reader.snapshot().text, '纯文本 **不排版**')
 })
 
-test('W01 已移除的 blank/fill/append 不再创建或改写文稿', async () => {
+test('W01 已移除的操作不能创建、读取或改写文稿', async () => {
   const {control, m} = setup()
   await m.run(doc('原文'))
-  for (const action of ['append', 'fill', 'blank']) {
+  for (const action of ['append', 'fill', 'blank', 'longText', 'replace', 'read', 'find']) {
     const result = await m.run({action, path: '父亲.md', text: '旧接口'})
     assert.equal(result.success, false, action)
     assert.equal(result.error, '未知操作')
@@ -116,44 +114,29 @@ test('W02 排版/源码切换只改变展示标记，不改正文、不写文件
   assert.equal(control.calls.length, calls)
 })
 
-test('W02 排版引用保留可见目标，跨隐藏标记改写由编辑器映射回源码并闭合格式', async () => {
+test('W02 排版引用保留原文位置，原生改稿后 Markdown 标记与链接完好', async () => {
   const {control, m} = setup()
   const source = '**父亲**的[手机](street)'
   await m.run(doc(source))
   let payload, summary
   const actions = {insertQuote(text, info) {payload = text; summary = info; return true}}
-  m.bind({
-    visible: () => true, paragraphs: () => [],
-    replacement: (from, to, value) => replacement(source, layout(source), from, to, value),
-  })
+  m.bind({visible: () => false, paragraphs: () => []})
   const start = source.indexOf('父亲'), end = start + 2
   m.quote({selectionStart: start, selectionEnd: end, plain: '父亲'}, actions)
   assert.equal(payload, '父亲')
   assert.equal(summary.label, '父亲')
   assert.equal(control.disk('父亲.md'), source)
-  const {target} = await m.run({action: 'state'})
-  assert.ok((await m.run({action: 'replace', target, text: '母亲'})).success)
-  assert.equal(control.disk('父亲.md'), '**母亲**的[手机](street)')
-
-  // 鼠标或键盘选区可能包含隐藏的起始标记；排版编辑器交回调整后的目标，
-  // 客户端必须使用它，不能直接改写 `**母亲` 而留下孤立标记。
-  const current = control.disk('父亲.md')
-  m.bind({
-    visible: () => true, paragraphs: () => [],
-    replacement: (from, to, value) => replacement(current, layout(current), from, to, value),
-  })
+  assert.equal((await m.run({action: 'state'})).excerpt, '父亲')
+  await nativeWrite(m, control, '**母亲**的[手机](street)')
   m.select(0, 4)
   const marked = await m.run({action: 'state'})
   assert.equal(marked.excerpt, '**母亲')
-  const rewritten = await m.run({action: 'replace', target: marked.target, text: '祖母'})
-  assert.equal(rewritten.success, true, rewritten.error)
-  assert.equal(control.disk('父亲.md'), '**祖母**的[手机](street)')
-  assert.equal(m.snapshot().text, '**祖母**的[手机](street)')
+  assert.equal(control.disk('父亲.md'), '**母亲**的[手机](street)')
 })
 
 // ── W03 查看与定位 ────────────────────────────────────────────────
 
-test('W03 按段落与末段定位并高亮，state 返回行号、片段、段落数与全文目标', async () => {
+test('W03 按段落与末段定位并高亮，state 返回行号、片段、段落数与定位目标', async () => {
   const {control, m} = setup()
   const text = '标题\n\n第一段正文\n第二行\n\n末段'
   await m.run(doc(text))
@@ -177,7 +160,6 @@ test('W03 按段落与末段定位并高亮，state 返回行号、片段、段�
   assert.equal(state.length, 5)
   assert.equal(state.characters, Array.from(text).length)
   assert.equal(state.saved, true)
-  assert.notEqual(state.documentTarget, result.target)
 
   const last = await m.run({action: 'reveal', paragraph: -1})
   assert.equal(last.success, true)
@@ -230,7 +212,7 @@ test('W03 原文定位：唯一匹配直接命中，多次匹配必须指定 occ
   assert.equal(control.calls.filter(call => call.action === 'save').length, 0)
 })
 
-test('W03 state、longText 与 reveal 只读，不展开视图也不写文件', async () => {
+test('W03 state 不展开视图，reveal 可定位超长行末尾且不写文件', async () => {
   const {control, m} = setup()
   const text = '前'.repeat(3100) + '尾'
   await m.run(doc(text))
@@ -242,19 +224,7 @@ test('W03 state、longText 与 reveal 只读，不展开视图也不写文件', 
   assert.equal(state.saved, true)
   assert.equal(state.visible, false)
   assert.equal(state.visibleParagraphs, undefined)
-  const first = await m.run({action: 'longText'}, show)
-  assert.equal(first.success, true)
-  assert.equal(first.text.length, 3000)
-  assert.equal(first.next, 3000)
-  assert.equal(first.target, state.documentTarget)
-  const last = await m.run({action: 'longText', offset: first.next}, show)
-  assert.equal(first.text + last.text, text)
-  assert.equal(last.next, null)
-  for (const offset of [-1, 1.5, '3']) {
-    const bad = await m.run({action: 'longText', offset}, show)
-    assert.equal(bad.success, false, String(offset))
-    assert.match(bad.error, /无效偏移/)
-  }
+  assert.ok(!('text' in state))
   const hit = await m.run({action: 'reveal', query: '尾'})
   assert.equal(hit.success, true)
   assert.equal(hit.excerpt, '尾')
@@ -263,22 +233,20 @@ test('W03 state、longText 与 reveal 只读，不展开视图也不写文件', 
   assert.equal(control.calls.filter(call => call.action === 'save').length, 0)
 })
 
-test('W03 longText 在 3000 单位分页边界不拆开代理对，逐页拼回完整 Unicode 文本', async () => {
-  const {m} = setup()
+test('W03 原生读取与长行定位保留完整 Unicode 字符', async () => {
+  const {control, m} = setup()
   const text = '甲'.repeat(2999) + '🌙尾'
   await m.run(doc(text))
-  const first = await m.run({action: 'longText'})
-  assert.equal(first.success, true)
-  assert.equal(first.next, 2999)
-  assert.ok(first.text.isWellFormed())
-  const last = await m.run({action: 'longText', offset: first.next})
-  assert.equal(first.text + last.text, text)
-  assert.ok(last.text.isWellFormed())
-  assert.equal(last.text, '🌙尾')
-  assert.equal(last.next, null)
-  const middle = await m.run({action: 'longText', offset: 3000})
-  assert.equal(middle.success, false)
-  assert.equal(middle.error, '偏移位于字符中间')
+  const {path} = await m.run({action: 'state'})
+  const begin = await m.run({action: 'nativeBegin', id: 'read', path, reading: true})
+  assert.equal(begin.success, true)
+  assert.equal(control.disk(path), text)
+  assert.ok((await m.run({action: 'nativeEnd', id: 'read'})).success)
+  const hit = await m.run({action: 'reveal', query: '🌙尾'})
+  assert.equal(hit.excerpt, '🌙尾')
+  assert.equal(m.snapshot().mark.start, 2999)
+  assert.equal(m.snapshot().mark.end, text.length)
+  assert.equal(m.snapshot().canUndo, false)
 })
 
 test('W03 state 返回选区跨越的物理行号范围与原始片段', async () => {
@@ -290,25 +258,19 @@ test('W03 state 返回选区跨越的物理行号范围与原始片段', async (
   assert.equal(result.endLine, 4)
   assert.equal(result.excerpt, '目标\n第二行')
   assert.equal(result.length, 6)
-  const {target} = result
-  assert.equal((await m.run({action: 'replace', target, text: '合并'})).success, true)
-  assert.equal(m.snapshot().text, '标题\n\n合并\n总结')
+  assert.equal((await m.run({action: 'reveal', target: result.target})).excerpt, result.excerpt)
 })
 
-test('W03 未打开文稿时 state 仍可查询，定位与改写会报告未打开', async () => {
+test('W03 未打开文稿时 state 仍可查询，定位会报告未打开', async () => {
   const {control, m} = setup()
   const state = await m.run({action: 'state'})
   assert.equal(state.success, true)
   assert.equal(state.path, '')
   assert.equal(state.saved, false)
   assert.equal(state.paragraphs, 0)
-  assert.equal(state.documentTarget, undefined)
   const reveal = await m.run({action: 'reveal', paragraph: 1})
   assert.equal(reveal.success, false)
   assert.equal(reveal.error, '未打开文稿')
-  const replace = await m.run({action: 'replace', query: '甲', text: '乙'})
-  assert.equal(replace.success, false)
-  assert.equal(replace.error, '未打开文稿')
   assert.equal(control.calls.length, 0)
 })
 
@@ -362,9 +324,11 @@ test('W04 引用的第二处重复文字保留独立目标，只替换被引用�
   m.quote({selectionStart: text.length + 1, selectionEnd: text.length * 2 + 1}, actions)
   assert.equal(payload, text)
   assert.equal(summary.label, '电话里就只剩下电，这是后半部分。…')
-  const {target} = await m.run({action: 'state'})
+  const location = await m.run({action: 'state'})
+  assert.deepEqual([location.start, location.end, location.startLine, location.endLine, location.excerpt],
+    [text.length + 1, text.length * 2 + 1, 3, 4, text])
   assert.equal(control.disk('父亲.md'), text + '\n' + text)
-  assert.ok((await m.run({action: 'replace', target, text: '新句'})).success)
+  await nativeWrite(m, control, control.disk('父亲.md').slice(0,location.start)+'新句'+control.disk('父亲.md').slice(location.end))
   assert.equal(control.disk('父亲.md'), text + '\n新句')
   m.quote({selectionStart: 0, selectionEnd: 8}, actions)
   assert.equal(summary.label, '电话里就只剩下电')
@@ -411,23 +375,22 @@ test('W05 局部替换、前后插入与删除只影响目标并立即保存', a
   const {control, m} = setup()
   await m.run(doc('甲\n乙\n丙'))
   const target = await m.run({action: 'reveal', paragraph: 2})
-  let result = await m.run({action: 'replace', target: target.target, mode: 'after', text: '（补）'})
-  assert.equal(result.success, true)
-  assert.equal(control.disk('父亲.md'), '甲\n乙（补）\n丙')
-  result = await m.run({action: 'replace', query: '甲', mode: 'before', text: '序：'})
-  assert.equal(result.success, true)
-  assert.equal(control.disk('父亲.md'), '序：甲\n乙（补）\n丙')
-  result = await m.run({action: 'replace', query: '（补）', text: ''})
-  assert.equal(result.success, true)
-  assert.equal(control.disk('父亲.md'), '序：甲\n乙\n丙')
-  assert.ok(control.calls.filter(call => call.action === 'save').length >= 3)
+  assert.equal(target.excerpt, '乙')
+  for (const updated of ['甲\n乙（补）\n丙', '序：甲\n乙（补）\n丙', '序：甲\n乙\n丙']) {
+    await nativeWrite(m, control, updated)
+    assert.equal(control.disk('父亲.md'), updated)
+    assert.equal(m.snapshot().dirty, false)
+  }
+  assert.equal(control.calls.filter(call => call.action === 'save').length, 0, '已提交的修改不重复写回')
 })
 
 test('W05 同一句重复出现时按 occurrence 精确替换第 N 处并保留撤销', async () => {
   const {control, m} = setup()
   await m.run(doc('自行车，自行车，自行车'))
-  const result = await m.run({action: 'replace', query: '自行车', occurrence: 2, text: '摩托车'})
-  assert.equal(result.success, true)
+  const hit = await m.run({action: 'reveal', query: '自行车', occurrence: 2})
+  assert.ok(hit.success)
+  assert.equal(m.snapshot().mark.start, 4)
+  await nativeWrite(m, control, control.disk('父亲.md').slice(0,hit.start)+'摩托车'+control.disk('父亲.md').slice(hit.end))
   assert.equal(control.disk('父亲.md'), '自行车，摩托车，自行车')
   assert.equal((await m.run({action: 'undo'})).success, true)
   assert.equal(control.disk('父亲.md'), '自行车，自行车，自行车')
@@ -435,14 +398,11 @@ test('W05 同一句重复出现时按 occurrence 精确替换第 N 处并保留�
   assert.equal(control.disk('父亲.md'), '自行车，摩托车，自行车')
 })
 
-test('W05 整篇重写使用 state 的 documentTarget，手改后仍按当前稿整篇替换，撤销恢复手稿', async () => {
+test('W05 原生整篇重写后，撤销恢复最新手稿', async () => {
   const {control, m} = setup()
   await m.run(doc('初稿'))
   m.manual('手工初稿')
-  assert.equal(await m.save(), true)
-  const {documentTarget} = await m.run({action: 'state'})
-  const result = await m.run({action: 'replace', target: documentTarget, text: '整篇新稿'})
-  assert.equal(result.success, true)
+  await nativeWrite(m, control, '整篇新稿')
   assert.equal(control.disk('父亲.md'), '整篇新稿')
   assert.equal((await m.run({action: 'undo'})).success, true)
   assert.equal(control.disk('父亲.md'), '手工初稿')
@@ -450,20 +410,11 @@ test('W05 整篇重写使用 state 的 documentTarget，手改后仍按当前稿
   assert.equal(control.disk('父亲.md'), '整篇新稿')
 })
 
-test('W05 无效、歧义或缺少参数的选择器都被拒绝，不写文件也不进历史', async () => {
+test('W05 无效及歧义定位不写文件也不进历史', async () => {
   const {control, m} = setup()
   await m.run(doc('甲甲'))
-  const failures = [
-    {target: 'missing', text: '乙'},
-    {query: '甲', text: '乙'},
-    {query: '不存在', text: '乙'},
-    {query: '甲甲', occurrence: 0, text: '乙'},
-    {query: '甲', target: 'missing', text: '乙'},
-    {query: '甲甲', text: 123},
-    {mode: 'replace', query: '甲甲'},
-  ]
-  for (const args of failures) {
-    const result = await m.run({action: 'replace', ...args})
+  for (const args of [{target: 'missing'}, {query: '甲'}, {query: '不存在'}, {query: '甲甲', occurrence: 0}]) {
+    const result = await m.run({action: 'reveal', ...args})
     assert.equal(result.success, false, JSON.stringify(args))
     assert.equal(control.disk('父亲.md'), '甲甲', JSON.stringify(args))
   }
@@ -473,15 +424,14 @@ test('W05 无效、歧义或缺少参数的选择器都被拒绝，不写文件�
   assert.equal(control.calls.filter(call => call.action === 'save').length, 0)
 })
 
-test('W05 替换不改文字时报告内容没有变化；目标过期后再次写入失败', async () => {
+test('W05 原生操作没有改变正文时不进历史，改动后旧目标失效', async () => {
   const {control, m} = setup()
   await m.run(doc('甲乙'))
-  const same = await m.run({action: 'replace', query: '甲乙', text: '甲乙'})
-  assert.equal(same.success, false)
-  assert.equal(same.error, '内容没有变化')
+  await nativeWrite(m, control, '甲乙')
+  assert.equal(m.snapshot().canUndo, false)
   const located = await m.run({action: 'reveal', query: '乙'})
-  assert.equal((await m.run({action: 'replace', target: located.target, text: '丙'})).success, true)
-  const stale = await m.run({action: 'replace', target: located.target, text: '过期'})
+  await nativeWrite(m, control, '甲丙')
+  const stale = await m.run({action: 'reveal', target: located.target})
   assert.equal(stale.success, false)
   assert.equal(stale.error, '目标已过期，请重新定位')
   assert.equal(control.disk('父亲.md'), '甲丙')
@@ -496,8 +446,7 @@ test('W06 目标前的手改会移动目标；目标外手改在替换、撤销�
   m.manual('前文甲乙丙丁戊')
   assert.equal(await m.save(), true)
   assert.equal((await m.run({action: 'state'})).target, target)
-  const result = await m.run({action: 'replace', target, text: 'AI'})
-  assert.equal(result.success, true, result.error)
+  await nativeWrite(m, control, '前文甲AI丁戊')
   assert.equal(control.disk('父亲.md'), '前文甲AI丁戊')
   assert.equal((await m.run({action: 'undo'})).success, true)
   assert.equal(control.disk('父亲.md'), '前文甲乙丙丁戊')
@@ -505,16 +454,16 @@ test('W06 目标前的手改会移动目标；目标外手改在替换、撤销�
   assert.equal(control.disk('父亲.md'), '前文甲AI丁戊')
 })
 
-test('W06 已委托目标内的手改可被覆盖，撤销恢复执行前的实际手稿', async () => {
+test('W06 目标内发生手改，核对当前稿后改写，撤销恢复手改版本', async () => {
   const {control, m} = setup()
   await m.run(doc('标题\n旧开头\n后文'))
-  const request = m.epoch()
-  const {target} = await m.run({action: 'reveal', query: '旧开头'})
+  await m.run({action: 'reveal', query: '旧开头'})
   m.select(0, 2)
   m.manual('新标题\n旧开头\n后文')
   m.manual('新标题\n人工开头\n后文')
-  const result = await m.run({action: 'replace', target, text: 'AI开头'}, null, request)
-  assert.equal(result.success, true, result.error)
+  const hit = await m.run({action: 'reveal', paragraph: 2})
+  assert.equal(hit.excerpt, '人工开头')
+  await nativeWrite(m, control, '新标题\nAI开头\n后文')
   assert.equal(control.disk('父亲.md'), '新标题\nAI开头\n后文')
   assert.equal((await m.run({action: 'undo'})).success, true)
   assert.equal(m.snapshot().text, '新标题\n人工开头\n后文')
@@ -531,7 +480,7 @@ test('W06 手改跨出目标边界或删光目标文字后旧目标失效，局�
     m.manual(text)
     assert.equal(await m.save(), true)
     assert.equal((await m.run({action: 'state'})).target, undefined, text)
-    const result = await m.run({action: 'replace', target, text: 'AI'})
+    const result = await m.run({action: 'reveal', target})
     assert.equal(result.success, false, text)
     assert.equal(control.disk('父亲.md'), text, text)
   }
@@ -540,16 +489,15 @@ test('W06 手改跨出目标边界或删光目标文字后旧目标失效，局�
 test('W06 整篇改写等待输入法完成，完成后撤销回到最新手稿', async () => {
   const {control, m} = setup()
   await m.run(doc('初稿'))
-  const {documentTarget} = await m.run({action: 'state'})
   m.set({composing: true})
   let settled = false
-  const writing = m.run({action: 'replace', target: documentTarget, text: '新稿'}).then(result => {settled = true; return result})
+  const writing = nativeWrite(m, control, '新稿').then(() => { settled = true })
   m.manual('初稿和手动输入')
   await sleep(30)
   assert.equal(settled, false)
   assert.equal(control.disk('父亲.md'), '初稿')
   m.set({composing: false})
-  assert.equal((await writing).success, true)
+  await writing
   assert.equal(m.snapshot().text, '新稿')
   assert.equal(control.disk('父亲.md'), '新稿')
   assert.equal((await m.run({action: 'undo'})).success, true)
@@ -621,6 +569,99 @@ test('W06 原生 begin 在保存失败或目标文稿不符时拒绝进入原生
   assert.equal(m.snapshot().text, '手稿')
   assert.equal(await m.save(), true)
   assert.equal(control.disk('父亲.md'), '手稿')
+})
+
+test('W06 保存期间出现新输入和组词，读取等最新提交后开始，允许继续输入', async () => {
+  const {m, control} = setup()
+  const path = '父亲.md'
+  await m.run(doc('原文'))
+  m.manual('手改')
+  const gate = Promise.withResolvers()
+  control.saveGate = gate.promise
+  const pending = m.run({action: 'nativeBegin', id: 'read', path, reading: true})
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(m.snapshot().saving, true)
+  m.set({composing: true})
+  m.manual('手改下')
+  gate.resolve()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(control.disk(path), '手改')
+  assert.equal(m.snapshot().busy, false)
+  m.manual('手改下雪')
+  m.set({composing: false})
+  assert.equal((await pending).success, true)
+  assert.equal(control.disk(path), '手改下雪')
+  assert.equal(m.snapshot().nativeInput, true)
+  m.manual('手改下雪和结尾')
+  assert.ok((await m.run({action: 'nativeEnd', id: 'read'})).success)
+  assert.equal(m.snapshot().dirty, true)
+  await nativeWrite(m, control, '手改大雪和结尾')
+  assert.ok((await m.run({action: 'undo'})).success)
+  assert.equal(control.disk(path), '手改下雪和结尾')
+})
+
+test('W06 原文未命中且磁盘未变时，仍可撤销之前的改稿', async () => {
+  const {m, control} = setup()
+  await m.run(doc('原文'))
+  await nativeWrite(m, control, '润色')
+  assert.ok((await m.run({action: 'nativeBegin', id: 'n', path: '父亲.md'})).success)
+  assert.ok((await m.run({action: 'nativeEnd', id: 'n', failed: true, committed: false, stale: true})).success)
+  assert.ok((await m.run({action: 'undo'})).success)
+  assert.equal(control.disk('父亲.md'), '原文')
+})
+
+test('W06 确认未写入且磁盘已变化时同步新版本，清空旧历史，允许继续改稿', async () => {
+  const {m, control} = setup()
+  const path = '父亲.md'
+  await m.run(doc('原文'))
+  await nativeWrite(m, control, '旧修改')
+  assert.ok((await m.run({action: 'nativeBegin', id: 'n', path})).success)
+  assert.equal(m.snapshot().nativeInput, false)
+  const version = control.put(path, '\uFEFF下雪\r\n新结尾')
+  const result = await m.run({action: 'nativeEnd', id: 'n', failed: true, committed: false, stale: true})
+  assert.ok(result.success)
+  assert.equal(m.snapshot().text, '下雪\n新结尾')
+  assert.equal(m.snapshot().version, version)
+  assert.equal(m.snapshot().busy, false)
+  assert.equal(m.snapshot().canUndo, false)
+  assert.equal(m.snapshot().nativeConflict, false)
+  assert.equal(control.calls.filter(c => c.action === 'save').length, 0)
+  await nativeWrite(m, control, '\uFEFF大雪\r\n新结尾')
+  assert.ok((await m.run({action: 'undo'})).success)
+  assert.equal(control.disk(path), '\uFEFF下雪\r\n新结尾')
+})
+
+test('W06 过期时有未保存输入或写入未确认，不用新文件覆盖本地稿', async () => {
+  for (const stale of [true, false]) {
+    const {m, control} = setup()
+    const path = '父亲.md'
+    await m.run(doc('原文'))
+    assert.ok((await m.run({action: 'nativeBegin', id: 'n', path})).success)
+    if (stale) m.manual('迟到的本地输入')
+    control.put(path, '文件已变化')
+    const result = await m.run({action: 'nativeEnd', id: 'n', failed: true, committed: false, stale})
+    assert.equal(result.success, false)
+    assert.equal(m.snapshot().busy, false)
+    assert.equal(m.snapshot().nativeConflict, true)
+    assert.equal(m.snapshot().text, stale ? '迟到的本地输入' : '原文')
+    if (stale) assert.ok(control.drafts().some(d => d.text === '迟到的本地输入'))
+    assert.equal((await m.run({action: 'nativeBegin', id: 'again', path})).success, false)
+    assert.equal(control.disk(path), '文件已变化')
+  }
+})
+
+test('W06 多处改稿保留中间选区和原文位置，不主动滚动', async () => {
+  const {m, control} = setup()
+  await m.run(doc('甲\n**🌙原文**\n乙'))
+  let reveals = 0
+  m.bind({visible: () => true, paragraphs: () => [1,3], reveal: () => ++reveals})
+  m.select(4, 8)
+  await nativeWrite(m, control, '第一行\n**🌙原文**\n尾声')
+  await sleep(10)
+  assert.equal(reveals, 0)
+  assert.deepEqual(m.snapshot().selected, {start: 6, end: 10})
+  const state = await m.run({action: 'state'})
+  assert.deepEqual([state.start, state.end, state.excerpt], [6, 10, '🌙原文'])
 })
 
 test('W06 原生操作进行中拒绝重复进入；结束时读取失败进入冲突并保留本地稿', async t => {
@@ -800,11 +841,100 @@ test('W06 原生操作期间拒绝切换文稿，结束后仍同步原稿', asyn
 
 // ── W07 撤销与重做 ────────────────────────────────────────────────
 
+test('W07 同轮多次写入合为一步，创建不计步，跨轮分开，整轮只保存一次', async () => {
+  const {m, control} = setup()
+  const path = '父亲.md'
+  assert.equal((await m.run(doc('天亮\n桥边\n船来'))).canUndo, false)
+  await nativeWrite(m, control, '天亮了\n桥边\n船来', 's1:1')
+  await nativeWrite(m, control, '晨光微明\n桥边\n船来', 's1:1')
+  m.manual('晨光微明\n我在桥边等\n船来')
+  await m.save()
+  await nativeWrite(m, control, '晨光微明\n我在桥边等\n渡船靠岸', 's1:1')
+  await nativeWrite(m, control, '晨光微明\n我在桥边等\n渡船靠岸。', 's1:2')
+  m.manual('题记\n晨光微明\n我在桥边等\n渡船靠岸。')
+  const saves = () => control.calls.filter(c => c.action === 'save').length
+  for (const [action, text] of [
+    ['undo', '题记\n晨光微明\n我在桥边等\n渡船靠岸'],
+    ['undo', '题记\n天亮\n我在桥边等\n船来'],
+    ['redo', '题记\n晨光微明\n我在桥边等\n渡船靠岸'],
+    ['redo', '题记\n晨光微明\n我在桥边等\n渡船靠岸。'],
+  ]) {
+    const count = saves()
+    const result = action === 'undo' ? await m.history(action) : await m.run({action})
+    assert.equal(result.success, true, result.error)
+    assert.equal(saves(), count + 1)
+    assert.equal(control.disk(path), text)
+    assert.equal(m.snapshot().text, text)
+  }
+})
+
+test('W07 手改重叠清除整轮和更早的记录，保留后续轮次及其重做', async () => {
+  const {m, control} = setup()
+  await m.run(doc('甲\n乙\n丙\n丁'))
+  await nativeWrite(m, control, '第一行\n乙\n丙\n丁', 'a')
+  await nativeWrite(m, control, '第一行\n第二行\n丙\n丁', 'b')
+  await nativeWrite(m, control, '第一行\n第二行\n第三行\n丁', 'b')
+  await nativeWrite(m, control, '第一行\n第二行\n第三行\n第四行', 'c')
+  m.manual('第一行\n手改乙\n第三行\n第四行')
+  assert.match(m.snapshot().historyNotice, /重叠/)
+  assert.ok((await m.history('undo')).success)
+  assert.equal(control.disk('父亲.md'), '第一行\n手改乙\n第三行\n丁')
+  const blocked = await m.run({action:'undo'})
+  assert.equal(blocked.success, false)
+  assert.match(blocked.error, /重叠/)
+  assert.equal(blocked.canUndo, false)
+  assert.equal(blocked.canRedo, true)
+  assert.ok((await m.run({action:'redo'})).success)
+  assert.equal(control.disk('父亲.md'), '第一行\n手改乙\n第三行\n第四行')
+  await m.run(doc('新稿', '新稿.md'))
+  assert.equal(m.snapshot().historyNotice, '')
+})
+
+test('W07 当前轮次已与手改重叠，同轮后续写入不能单独撤销', async () => {
+  const {m, control} = setup()
+  await m.run(doc('开头\n结尾'))
+  await nativeWrite(m, control, '晨光\n结尾', 'a')
+  m.manual('手写\n结尾')
+  await m.save()
+  await nativeWrite(m, control, '手写\n晚霞', 'a')
+  assert.equal((await m.history('undo')).success, false)
+  await nativeWrite(m, control, '手写\n晚霞。', 'b')
+  assert.equal((await m.history('undo')).canUndo, false)
+  assert.equal(control.disk('父亲.md'), '手写\n晚霞')
+})
+
+test('W07 先核对整轮再应用，早期修改不符时不回退已匹配的后续修改', async () => {
+  const {m, control} = setup()
+  await m.run(doc('旧\n尾'))
+  await nativeWrite(m, control, '新\n尾', 'a')
+  await nativeWrite(m, control, '新\n新尾', 'a')
+  m.set({text:'异\n新尾'})
+  const result = await m.history('undo')
+  assert.match(result.error, /整轮/)
+  assert.equal(m.snapshot().text, '异\n新尾')
+  assert.equal(control.disk('父亲.md'), '新\n新尾')
+  assert.equal(control.calls.filter(c => c.action === 'save').length, 0)
+  assert.equal(result.canUndo, false)
+})
+
+test('W07 单次写入多处增删后继续写入，保留两处独立手改并正确映射长度变化', async () => {
+  const {m, control} = setup()
+  await m.run(doc('晨\n桥边\n一只船停靠了\n河畔\n天色'))
+  await nativeWrite(m, control, '晨光正好\n桥边\n船\n河畔\n天色微明', 'a')
+  await nativeWrite(m, control, '晨光正好\n桥边\n船开了\n河畔\n天色微明', 'a')
+  m.manual('晨光正好\n我在桥边\n船开了\n河畔\n天色微明')
+  m.manual('晨光正好\n我在桥边\n船开了\n岸\n天色微明')
+  assert.ok((await m.history('undo')).success)
+  assert.equal(control.disk('父亲.md'), '晨\n我在桥边\n一只船停靠了\n岸\n天色')
+  assert.ok((await m.history('redo')).success)
+  assert.equal(control.disk('父亲.md'), '晨光正好\n我在桥边\n船开了\n岸\n天色微明')
+})
+
 test('W07 多步 AI 修改逐步撤销、重做，并同步到磁盘与按钮状态', async () => {
   const {control, m} = setup()
   await m.run(doc('甲\n乙\n丙'))
-  assert.equal((await m.run({action: 'replace', query: '甲', text: '首'})).success, true)
-  assert.equal((await m.run({action: 'replace', query: '丙', text: '尾'})).success, true)
+  await nativeWrite(m, control, '首\n乙\n丙')
+  await nativeWrite(m, control, '首\n乙\n尾')
   assert.equal(control.disk('父亲.md'), '首\n乙\n尾')
   const steps = [
     ['undo', '首\n乙\n丙', true, true],
@@ -829,7 +959,7 @@ test('W07 工具栏使用的 history 入口与对话撤销重做走同一套历�
   const {control, m} = setup()
   m.bind({visible: () => true, reveal: () => true})
   await m.run(doc('甲'))
-  await m.run({action: 'replace', query: '甲', text: '乙'})
+  await nativeWrite(m, control, '乙')
   assert.equal((await m.history('undo')).success, true)
   assert.equal(control.disk('父亲.md'), '甲')
   assert.equal(m.snapshot().canRedo, true)
@@ -845,8 +975,8 @@ test('W07 工具栏使用的 history 入口与对话撤销重做走同一套历�
 test('W07 删除及后续手改的撤销重做保留两侧手改与更早历史', async () => {
   const {control, m} = setup()
   await m.run(doc('甲中乙尾'))
-  await m.run({action: 'replace', query: '尾', text: '末'})
-  await m.run({action: 'replace', query: '中', text: ''})
+  await nativeWrite(m, control, '甲中乙末')
+  await nativeWrite(m, control, '甲乙末')
   m.manual('甲乙末新结尾')
   m.manual('前甲乙末新结尾')
   for (const [action, expected] of [
@@ -868,8 +998,7 @@ test('W07 删除及后续手改的撤销重做保留两侧手改与更早历史'
 test('W07 独立手改后撤销只还原 AI 范围，保留手改；重做同样保留', async () => {
   const {control, m} = setup()
   await m.run(doc('开头'))
-  const {documentTarget} = await m.run({action: 'state'})
-  assert.equal((await m.run({action: 'replace', mode: 'after', target: documentTarget, text: '结尾'})).success, true)
+  await nativeWrite(m, control, '开头结尾')
   assert.equal(m.snapshot().text, '开头结尾')
   m.manual('手改开头结尾')
   assert.equal(await m.save(), true)
@@ -877,8 +1006,8 @@ test('W07 独立手改后撤销只还原 AI 范围，保留手改；重做同样
   assert.equal(control.disk('父亲.md'), '手改开头')
   assert.equal((await m.run({action: 'redo'})).success, true)
   assert.equal(control.disk('父亲.md'), '手改开头结尾')
-  const {target} = await m.run({action: 'reveal', query: '结尾'})
-  assert.equal((await m.run({action: 'replace', target, text: ''})).success, true)
+  assert.equal((await m.run({action: 'reveal', query: '结尾'})).excerpt, '结尾')
+  await nativeWrite(m, control, '手改开头')
   assert.equal(m.snapshot().text, '手改开头')
   assert.equal((await m.run({action: 'undo'})).success, true)
   assert.equal(control.disk('父亲.md'), '手改开头结尾')
@@ -887,8 +1016,7 @@ test('W07 独立手改后撤销只还原 AI 范围，保留手改；重做同样
 test('W07 改动同一处后不安全的历史被舍弃，不用旧稿覆盖当前手稿', async () => {
   const {control, m} = setup()
   await m.run(doc('原稿'))
-  const {documentTarget} = await m.run({action: 'state'})
-  assert.equal((await m.run({action: 'replace', target: documentTarget, text: '新稿'})).success, true)
+  await nativeWrite(m, control, '新稿')
   m.manual('人工修改')
   assert.equal(await m.save(), true)
   const undo = await m.run({action: 'undo'})
@@ -902,7 +1030,7 @@ test('W07 改动同一处后不安全的历史被舍弃，不用旧稿覆盖当�
 test('W07 撤销后再手改会清空重做分支，重做不套用旧结果', async () => {
   const {control, m} = setup()
   await m.run(doc('原文'))
-  await m.run({action: 'replace', query: '原文', text: 'AI稿'})
+  await nativeWrite(m, control, 'AI稿')
   assert.equal((await m.run({action: 'undo'})).success, true)
   assert.equal(m.snapshot().canRedo, true)
   assert.equal(control.disk('父亲.md'), '原文')
@@ -915,13 +1043,12 @@ test('W07 撤销后再手改会清空重做分支，重做不套用旧结果', a
   assert.equal(control.disk('父亲.md'), '手工稿')
 })
 
-test('W07 最多保留最近 20 次 AI 编辑', async () => {
+test('W07 最多保留最近 20 轮 AI 编辑，不能按写入次数截断', async () => {
   const {control, m} = setup()
   await m.run(doc('0'))
   for (let i = 1; i <= 21; i++) {
-    const {documentTarget} = await m.run({action: 'state'})
-    const result = await m.run({action: 'replace', target: documentTarget, text: String(i)})
-    assert.equal(result.success, true, String(i))
+    await nativeWrite(m, control, '第' + i + '轮', 's1:' + i)
+    await nativeWrite(m, control, String(i), 's1:' + i)
   }
   for (let i = 0; i < 20; i++) assert.equal((await m.run({action: 'undo'})).success, true, String(i))
   assert.equal(m.snapshot().text, '1')
@@ -935,7 +1062,7 @@ test('W07 最多保留最近 20 次 AI 编辑', async () => {
 test('W07 切换文稿会清空撤销与重做历史', async () => {
   const {control, m} = setup()
   await m.run(doc('甲'))
-  await m.run({action: 'replace', query: '甲', text: '乙'})
+  await nativeWrite(m, control, '乙')
   await m.run({action: 'undo'})
   assert.equal(m.snapshot().canRedo, true)
   await m.run({action: 'create', path: '另一篇.md', text: '另一篇'})
@@ -951,7 +1078,7 @@ test('W07 切换文稿会清空撤销与重做历史', async () => {
 test('W07 外部更新与刷新会清空编辑历史，不把旧操作应用到新内容', async () => {
   const {control, m} = setup()
   await m.run(doc('甲'))
-  await m.run({action: 'replace', query: '甲', text: '乙'})
+  await nativeWrite(m, control, '乙')
   control.put('父亲.md', '外部更新')
   assert.equal(await m.refresh(), true)
   assert.equal(m.snapshot().text, '外部更新')
@@ -963,7 +1090,7 @@ test('W07 外部更新与刷新会清空编辑历史，不把旧操作应用到�
 
   const opened = setup()
   await opened.m.run(doc('甲'))
-  await opened.m.run({action: 'replace', query: '甲', text: '乙'})
+  await nativeWrite(opened.m, opened.control, '乙')
   opened.control.put('父亲.md', '外部第二稿')
   const result = await opened.m.run({action: 'open', path: '父亲.md'})
   assert.equal(result.success, true)
@@ -999,12 +1126,11 @@ test('W08 手动切稿后旧目标与迟到的关闭请求失效，不会误写�
   const {control, m} = setup()
   await m.run(doc('原文'))
   const expected = m.epoch()
-  const {documentTarget} = await m.run({action: 'state'})
   assert.equal(await m.open('create', '另一篇.md', '另一篇'), true)
   let hidden = 0
-  const replace = await m.run({action: 'replace', target: documentTarget, text: '误写'}, null, expected)
-  assert.equal(replace.success, false)
-  assert.match(replace.error, /关闭或切换/)
+  const begin = await m.run({action: 'nativeBegin', id: 'late', path: '父亲.md', epoch: expected}, null, expected)
+  assert.equal(begin.success, false)
+  assert.match(begin.error, /关闭或切换|已切换/)
   const close = await m.run({action: 'close'}, null, expected, async () => {hidden++})
   assert.equal(close.success, false)
   assert.equal(hidden, 0)
@@ -1071,6 +1197,78 @@ test('W08 另存副本以当前正文创建并打开副本，原件不变；重�
   assert.equal(await m.open('read', 'B.txt'), true)
   assert.equal(m.snapshot().text, '另一篇')
   assert.equal(workspace.control.disk('A.txt'), '原文')
+})
+
+test('W08 另存使用用户提供的副本路径，冲突时不覆盖原件或副本', async () => {
+  const workspace = createWorkspace({files: {'原稿.md': '正式原稿', '已有.md': '已有文件'}})
+  const m = workspace.createEditor('s1')
+  assert.equal(await m.open('read', '原稿.md'), true)
+  m.manual('最新输入')
+  assert.equal(await m.open('copy', '用户命名.md'), true)
+  assert.equal(workspace.control.disk('原稿.md'), '正式原稿')
+  assert.equal(workspace.control.disk('用户命名.md'), '最新输入')
+  assert.equal(m.snapshot().path, '用户命名.md')
+  assert.equal(m.snapshot().dirty, false)
+  assert.equal(await m.open('copy', '已有.md'), false)
+  assert.match(m.snapshot().status, /exists|已存在|重名/i)
+  assert.equal(workspace.control.disk('已有.md'), '已有文件')
+  assert.equal(workspace.control.disk('用户命名.md'), '最新输入')
+})
+
+test('W08 另存失败保留当前正文、草稿和视图', async () => {
+  const workspace=createWorkspace({files: {'原稿.md': '正式原稿', '已有.md': '已有文件'}})
+  const m=workspace.createEditor('s1')
+  assert.equal(await m.open('read', '原稿.md'), true)
+  m.manual('尚未保存的本地正文')
+  m.flushStash()
+  assert.equal(await m.open('copy', '已有.md'), false)
+  assert.equal(m.snapshot().path, '原稿.md')
+  assert.equal(m.snapshot().text, '尚未保存的本地正文')
+  assert.equal(m.snapshot().dirty, true)
+  assert.equal(m.snapshot().error, true)
+  assert.match(m.snapshot().status, /已存在|version|版本/i)
+  assert.equal(workspace.control.disk('原稿.md'), '正式原稿')
+  assert.equal(workspace.control.disk('已有.md'), '已有文件')
+  assert.ok(workspace.control.drafts().some(draft=>draft.text==='尚未保存的本地正文'))
+})
+
+test('W08 另存冲突后关闭成功不保留旧错误', async () => {
+  const workspace = createWorkspace({files: {'原稿.md': '正式原稿', '已有.md': '已有文件'}})
+  const m = workspace.createEditor('s1')
+  assert.equal(await m.open('read', '原稿.md'), true)
+  assert.equal(await m.open('copy', '已有.md'), false)
+  assert.equal(m.snapshot().error, true)
+  let hidden = 0
+  const closed = await m.run({action: 'close'}, null, m.epoch(), async () => { hidden++ })
+  assert.equal(closed.success, true)
+  assert.equal(closed.closed, true)
+  assert.equal(closed.error, false)
+  assert.equal(closed.status, '已保存')
+  assert.equal(hidden, 1)
+})
+
+test('W08 执行另存后即使创建耗时超过自动保存期限也只写副本', async () => {
+  const workspace = createWorkspace({files: {'原稿.txt': '原文'}})
+  const m = workspace.createEditor('s1')
+  assert.equal(await m.open('read', '原稿.txt'), true)
+  const gate=Promise.withResolvers()
+  workspace.control.createGate=gate.promise
+  m.manual('另存时的正文')
+  const copying=m.run({action: 'copy', path: '副本.txt'})
+  try {
+    await new Promise(resolve=>setImmediate(resolve))
+    assert.ok(workspace.control.calls.some(call=>call.action==='create' && call.path==='副本.txt'))
+    await sleep(650)
+    assert.equal(workspace.control.calls.some(call=>call.action==='save'), false)
+    assert.equal(workspace.control.disk('原稿.txt'), '原文')
+  } finally {gate.resolve()}
+  const result=await copying
+  assert.equal(result.success, true, result.error)
+  assert.equal(workspace.control.disk('原稿.txt'), '原文')
+  assert.equal(workspace.control.disk('副本.txt'), '另存时的正文')
+  assert.equal(m.snapshot().path, '副本.txt')
+  assert.equal(m.snapshot().version, workspace.control.version('副本.txt'))
+  assert.equal(m.snapshot().dirty, false)
 })
 
 test('W08 手动关闭先保存；保存失败或组词未完成时重新展开并保留草稿，成功后隐藏', async () => {
@@ -1185,8 +1383,12 @@ test('W08 已保存但宿主展开抛错时报告展示失败，重试 open 只�
   assert.match(failed.error, /侧栏展开失败/)
   assert.equal(control.files.size, 1)
   assert.equal(control.disk('父亲.md'), '正文')
-  m.bind({visible: () => true, reveal: () => true})
-  const retried = await m.run({action: 'open', path: '父亲.md'})
+  let shows=0, confirms=0
+  m.bind({visible: () => shows>0, reveal: () => ++confirms>0})
+  const before=control.calls.length
+  const retried = await m.run({action: 'open', path: '父亲.md'},()=>shows++)
+  assert.deepEqual([shows,confirms],[1,1])
+  assert.deepEqual(control.calls.slice(before).map(c=>c.action),['read'])
   assert.equal(retried.success, true)
   assert.equal(retried.saved, true)
   assert.equal(retried.visible, true)
@@ -1263,7 +1465,7 @@ test('W09 同一会话唯一且版本未变的暂存自动恢复并标为未保�
   assert.equal(await second.open('read', '父亲.md'), true)
   assert.equal(second.snapshot().text, '暂存稿')
   assert.equal(second.snapshot().dirty, true)
-  assert.equal(second.snapshot().status, '已恢复未保存暂存')
+  assert.equal(second.snapshot().status, '已恢复草稿，尚未保存')
   assert.equal(second.snapshot().recoveryConflict, null)
   assert.equal(workspace.control.disk('父亲.md'), '原文')
   assert.equal(await second.save(), true)
@@ -1378,7 +1580,12 @@ test('W09 正式文件版本变化后的旧暂存不自动恢复，三种处理�
       assert.equal(await m.recoverStash(choice === 'copy'), true)
       if (choice === 'copy') {
         assert.notEqual(m.snapshot().path, '父亲.md')
-        assert.notEqual(workspace.control.disk(m.snapshot().path), '外部更新')
+        assert.equal(workspace.control.disk(m.snapshot().path), '暂存稿')
+        assert.ok(m.snapshot().version)
+        assert.equal(m.snapshot().version, workspace.control.version(m.snapshot().path))
+        const reopened = workspace.createEditor('copy-reader')
+        assert.ok(await reopened.open('read',m.snapshot().path))
+        assert.equal(reopened.snapshot().text,'暂存稿')
         assert.equal(m.snapshot().text, '暂存稿')
         assert.equal(m.snapshot().dirty, false)
       } else {
@@ -1530,7 +1737,8 @@ test('W10 保存失败保留可继续处理的输入与错误提示，重试成�
   assert.equal(control.disk('父亲.md'), '原文')
   m.manual('新稿继续编辑')
   assert.equal(m.snapshot().text, '新稿继续编辑')
-  assert.equal(m.snapshot().error, false)
+  assert.equal(m.snapshot().error, true)
+  assert.equal(m.snapshot().status, '磁盘已满')
   control.failSaves = null
   assert.equal(await m.save(), true)
   assert.equal(m.snapshot().status, '已保存')
@@ -1539,16 +1747,17 @@ test('W10 保存失败保留可继续处理的输入与错误提示，重试成�
   assert.equal(control.disk('父亲.md'), '新稿继续编辑')
 })
 
-test('W10 AI 修改保存失败时保留新正文、草稿和撤销历史，重试保存后成功', async () => {
+test('W10 撤销原生改稿时保存失败，保留正文、草稿和重做历史，重试保存后成功', async () => {
   const {control, m} = setup()
-  await m.run(doc('原文'))
+  await m.run(doc('新稿'))
+  await nativeWrite(m, control, '原文')
   control.failSaves = () => '磁盘已满'
-  const result = await m.run({action: 'replace', query: '原文', text: '新稿'})
+  const result = await m.run({action: 'undo'})
   assert.equal(result.success, false)
   assert.equal(result.error, '磁盘已满')
   assert.equal(result.saved, false)
   assert.equal(result.characters, 2)
-  assert.equal(result.canUndo, true)
+  assert.equal(result.canRedo, true)
   assert.equal(m.snapshot().text, '新稿')
   assert.equal(m.snapshot().dirty, true)
   assert.equal(m.snapshot().error, true)
@@ -1562,8 +1771,8 @@ test('W10 AI 修改保存失败时保留新正文、草稿和撤销历史，重�
   assert.equal(m.snapshot().dirty, false)
   assert.equal(m.snapshot().error, false)
   assert.equal(control.drafts().length, 0)
-  assert.equal((await m.run({action: 'undo'})).success, true)
-  assert.equal(control.disk('父亲.md'), '原文')
   assert.equal((await m.run({action: 'redo'})).success, true)
+  assert.equal(control.disk('父亲.md'), '原文')
+  assert.equal((await m.run({action: 'undo'})).success, true)
   assert.equal(control.disk('父亲.md'), '新稿')
 })

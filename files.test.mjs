@@ -56,7 +56,7 @@ function fixture() {
       if (intent.kind === 'createIfAbsent') assert.equal(files.has(path), false, 'create must not overwrite')
       else {
         assert.equal(intent.kind, 'replaceIfVersion')
-        assert.equal(intent.version, files.get(path)?.version, 'save must carry current version')
+        if(intent.version!==files.get(path)?.version) throw Object.assign(Error('stale version'),{code:'FS_STALE_VERSION'})
       }
       const version = control.put(path, text)
       return {version}
@@ -163,7 +163,7 @@ test('save 必须带当前版本；旧版本保存被拒绝且不覆盖已保存
   const saved = await call({action: 'save', ...first, text: '新稿'})
   assert.notEqual(saved.version, first.version)
   assert.equal(control.files.get('/work/写作/a.md').text, '新稿')
-  await assert.rejects(call({action: 'save', ...first, text: '旧稿'}), /version/)
+  await assert.rejects(call({action: 'save', ...first, text: '旧稿'}), {code:'FS_STALE_VERSION'})
   assert.equal(control.files.get('/work/写作/a.md').text, '新稿')
   assert.equal(control.stats.writes.at(-1).intent.kind, 'replaceIfVersion')
   assert.equal(control.stats.writes.at(-1).intent.version, first.version)

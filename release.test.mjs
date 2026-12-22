@@ -1,6 +1,7 @@
 // 发布产物一致性（L0/L1 的离线补充）：核对 npm pack 清单、插件补丁与已提交的 bundle.js。
-// 真实部署仍由 testkit 通过 npm pack 产物在隔离宿主中复验。
+// 真实部署由本仓宿主场景 通过 npm pack 产物在隔离宿主中复验。
 import test from 'node:test'
+import vm from 'node:vm'
 import assert from 'node:assert/strict'
 import {existsSync, readFileSync} from 'node:fs'
 import {fileURLToPath} from 'node:url'
@@ -22,7 +23,7 @@ test('package.json 声明可发布入口，文件白名单固定只含运行所�
   assert.equal(pkg.dsh?.client?.platform, 'web')
 
   const expectedFiles = [
-    'icons/icon.png', 'index.mjs', 'native.mjs', 'files.mjs', 'client.js', 'bundle.js',
+    'icons/icon.png', 'index.mjs', 'native.mjs', 'files.mjs', 'client.js', 'editor.mjs', 'bundle.js',
     'cordis.patch.yml', 'markdown/build.mjs', 'markdown/editor.mjs', 'markdown/layout.mjs',
     'markdown/package.json', 'markdown/package-lock.json', 'README.md', 'LICENSE', 'THIRD-PARTY-NOTICES.md',
   ].sort()
@@ -37,7 +38,7 @@ test('package.json 声明可发布入口，文件白名单固定只含运行所�
   }
 })
 
-test('服务端入口引用的本地模块都在发布白名单内，补丁指向本插件', () => {
+test('服务端和客户端入口引用的本地模块都在发布白名单内，补丁指向本插件', () => {
   const shipped = new Set(pkg.files)
   const seen = new Set()
   const visit = file => {
@@ -52,6 +53,7 @@ test('服务端入口引用的本地模块都在发布白名单内，补丁指�
     }
   }
   visit('index.mjs')
+  visit('client.js')
   assert.ok(seen.has('index.mjs') && seen.has('native.mjs') && seen.has('files.mjs'))
 
   const patch = read('cordis.patch.yml')
@@ -60,18 +62,17 @@ test('服务端入口引用的本地模块都在发布白名单内，补丁指�
 })
 
 test('bundle.js 内嵌构建后的 client.js 与编辑器代码，保留第三方许可声明', () => {
-  const client = read('client.js')
   const bundle = read('bundle.js')
   assert.ok(bundle.startsWith('/*!\n'), 'bundle 应保留许可声明头')
-  const marker = 'factory(require) {'
-  const at = client.indexOf(marker)
-  assert.ok(at > 0)
-  const tail = client.slice(at + marker.length)
-  assert.ok(bundle.endsWith(tail), 'bundle.js 与 client.js 不一致：请重新运行构建并提交产物')
-  const embeddedAt = bundle.indexOf(marker)
-  assert.ok(embeddedAt > 0)
-  const embedded = bundle.slice(embeddedAt + marker.length, bundle.length - tail.length).trim()
-  assert.ok(embedded.startsWith('var WritingMarkdown='), 'bundle 应内嵌构建后的 Markdown 编辑器模块')
+  let entry
+  const window = {__ModuleLoader__: {load(value) { entry = value }}}
+  vm.runInNewContext(bundle, {window}, {filename: 'bundle.js'})
+  assert.equal(entry.id, pkg.name)
+  const plugin = entry.factory(name => {
+    assert.equal(name, 'react')
+    return {}
+  })
+  assert.equal(typeof plugin.apply, 'function')
   assert.ok(!bundle.includes('require("@codemirror")'), '编辑器已打包，不应在运行时按模块名加载 CodeMirror')
   for (const name of ['@codemirror/view', '@codemirror/state', '@codemirror/commands', '@lezer/markdown', '@marijn/find-cluster-break'])
     assert.ok(bundle.includes(name), '缺少许可声明: ' + name)

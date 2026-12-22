@@ -3,12 +3,14 @@
 // 实际主题、浮层位置与窄栏视觉仍以隔离宿主里的界面验收为准。
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {createWorkspace} from './tests/helpers/client-harness.mjs'
+import {manualKeys} from './markdown/editor.mjs'
+import {createClient} from './client.js'
+import {createWorkspace, nativeWrite} from './tests/helpers/client-harness.mjs'
 
-function mount(sessionId = 's1') {
+function mount(sessionId = 's1', primitives) {
   const workspace = createWorkspace()
   const m = workspace.createEditor(sessionId)
-  const slots = new Map(), tabs = [], closeHandlers = [], opened = []
+  const hostTabs=[], slots = new Map(), tabs = [], closeHandlers = [], opened = []
   const ctx = {
     effect(setup) { setup() },
     on() {},
@@ -20,15 +22,53 @@ function mount(sessionId = 's1') {
     sidebarRight: {
       registerCloseHandler(kind, handler) { closeHandlers.push({kind, handler}); return () => {}},
       openTabIn(sid, kind) { opened.push({sid, kind}) },
-      tabsIn() { return [] },
+      tabsIn() { return hostTabs },
       closeIn() { return Promise.resolve() },
     },
   }
-  m.plugin.apply(ctx)
+  // Preserve refs across Body renders and run its layout effects for textarea.
+  const refs = [], deps = []
+  let index=0, effects, capture=false
+  const cleanups=[]
+  const react = {
+    createElement(type, props, ...children) {
+      return {type, props: {...(props ?? {}), children}}
+    },
+    useSyncExternalStore(_subscribe, getSnapshot) { return getSnapshot() },
+    useState(initial) {
+      const i=index++
+      if(!(i in refs))refs[i]=typeof initial==='function'?initial():initial
+      return [refs[i], value=>{refs[i]=value}]
+    },
+    useRef(initial) { return refs[index++] ??= {current: initial} },
+    useLayoutEffect(setup, next) {
+      const i = index++
+      if (!deps[i] || next.some((value, j) => value !== deps[i][j])) effects.push(setup)
+      deps[i] = next
+    },
+    useEffect(setup) { if(capture)cleanups.push(setup()) },
+  }
+  const window = {addEventListener() {}, removeEventListener() {}}
+  createClient(name => {
+    if (primitives && name === '@deepseek-ai/dsh-client-ui-primitives/client') return primitives
+    assert.equal(name, 'react')
+    return react
+  }, () => m, window).apply(ctx)
   const Body = slots.get('sidebar.right.pane.tab')
   assert.equal(typeof Body, 'function')
   const inputActions = {insertQuote() { return true }}
-  return {m, workspace, slots, tabs, closeHandlers, opened, render: () => expand(Body({sessionId, inputActions}))}
+  function render() {
+    index = 0
+    effects = []
+    const body = Body({sessionId, inputActions})
+    if (m.snapshot().path?.endsWith('.txt')) for (const setup of effects) setup()
+    return expand(body)
+  }
+  return {m, workspace, slots, tabs, hostTabs, closeHandlers, opened, render, start(){
+    capture=true
+    slots.get('conversation.session.header.actions')({sessionId,useSessionStatus:()=>true})
+    return ()=>cleanups.forEach(f=>f?.())
+  }}
 }
 
 function expand(node) {
@@ -99,7 +139,7 @@ test('Markdown 与纯文本都渲染引用浮钮，沿用宿主浮层样式并�
 })
 
 test('工具栏按状态启停并保留名称与提示，窄栏只隐藏文字标签，底部显示状态和字数', async () => {
-  const {m, render} = mount()
+  const {m, render, workspace} = mount()
   await m.run({action: 'create', path: '草稿.md', text: '甲 乙\n丙'})
   let tree = render()
   const toolbar = elements(tree, node => node.props.role === 'toolbar')[0]
@@ -110,6 +150,7 @@ test('工具栏按状态启停并保留名称与提示，窄栏只隐藏文字�
     ['重做 AI 修改', '重做 AI 修改'],
     ['保存', '保存 (Ctrl / ⌘ + S)'],
     ['另存副本', '另存并打开副本'],
+    ['更多', '新建、打开或另存文稿'],
   ]) {
     const item = button(tree, label)
     assert.ok(item, '缺少工具栏按钮: ' + label)
@@ -120,9 +161,10 @@ test('工具栏按状态启停并保留名称与提示，窄栏只隐藏文字�
   assert.equal(disabled(tree, '撤销 AI 修改'), true)
   assert.equal(disabled(tree, '重做 AI 修改'), true)
   assert.equal(disabled(tree, '保存'), true)
+  assert.match(text(byTag(tree, 'footer')), /已保存/)
   assert.equal(disabled(tree, '另存副本'), false)
 
-  await m.run({action: 'replace', query: '甲', text: '新'})
+  await nativeWrite(m, workspace.control, '新 乙\n丙')
   tree = render()
   assert.equal(disabled(tree, '撤销 AI 修改'), false)
   assert.equal(disabled(tree, '保存'), true, '刚保存完成时保存按钮不可用')
@@ -137,20 +179,31 @@ test('工具栏按状态启停并保留名称与提示，窄栏只隐藏文字�
   assert.match(css, /\.ka-writing-label\{white-space:nowrap\}/)
   assert.match(css, /@container writingbar \(max-width: 480px\)\{\.ka-writing-label\{display:none\}\}/)
   assert.ok(byTag(tree, 'footer').length === 1)
-  assert.match(text(byTag(tree, 'footer')), /已保存/)
+  assert.match(text(byTag(tree, 'footer')), /已同步/)
   assert.match(text(byTag(tree, 'footer')), /3 字/)
 
   const selected = {key: 'draft-key', text: '暂存正文', updatedAt: 1}
   m.set({stashUnavailable: true, drafts: [selected], recoveryConflict: selected})
   tree = render()
   assert.match(text(byTag(tree, 'footer')), /本地暂存不可用/)
-  assert.ok(elements(tree, node => node.tag === 'select' && node.props['aria-label'] === '选择暂存').length === 1)
+  const recovery = elements(tree, node => node.props['aria-label'] === '草稿恢复')[0]
+  assert.ok(recovery, '草稿恢复控件应位于正文上方')
+  assert.deepEqual(recovery.children.map(node => node.tag), ['span', 'select', 'button', 'button', 'button'])
+  assert.ok(elements([recovery], node => node.tag === 'select' && node.props['aria-label'] === '选择暂存').length === 1)
   for (const label of ['另存暂存', '恢复暂存', '丢弃'])
-    assert.equal(elements(tree, node => node.tag === 'button' && text(node.children) === label).length, 1, label)
+    assert.equal(elements([recovery], node => node.tag === 'button' && text(node.children) === label).length, 1, label)
+  const all = elements(tree, () => true)
+  const order = [all.find(n=>n.props.role==='toolbar'), recovery, all.find(n=>n.props.onScrollCapture), byTag(tree,'footer')[0]].map(n=>all.indexOf(n))
+  assert.ok(order.every((v,i)=>v>=0 && (!i || v>order[i-1])),JSON.stringify(order))
+  m.set({nativeConflict: true, error: true, status: '文件操作期间正文发生变化，已保留本地草稿'})
+  const conflict = elements(render(), node => node.props['aria-label'] === '草稿恢复')[0]
+  assert.equal(conflict.props.role, 'alert')
+  assert.match(text(conflict.children), /已保留本地草稿/)
+  assert.ok(button([conflict], '另存当前稿'))
 })
 
 test('插件为当前会话注册写作页签与关闭处理器，关闭时保存失败保留草稿并重新展开', async () => {
-  const {m, workspace, slots, tabs, closeHandlers, opened} = mount()
+  const {m, workspace, slots, tabs, closeHandlers, opened, render} = mount()
   assert.equal(tabs.length, 1)
   assert.equal(tabs[0].id, 'dsh-writing')
   assert.equal(tabs[0].kind, 'writing')
@@ -165,6 +218,7 @@ test('插件为当前会话注册写作页签与关闭处理器，关闭时保�
   assert.equal(closeHandlers[0].kind, 'writing')
 
   await m.run({action: 'create', path: '草稿.md', text: '原文'})
+  render()
   m.manual('新稿')
   workspace.control.failSaves = () => '磁盘写入失败'
   closeHandlers[0].handler('s1')
@@ -182,4 +236,264 @@ test('插件为当前会话注册写作页签与关闭处理器，关闭时保�
   assert.equal(workspace.control.disk('草稿.md'), '新稿')
   assert.equal(workspace.sessionStorageFor('s1').get('writing-hidden:s1'), '1')
   assert.deepEqual(opened, [{sid: 's1', kind: 'writing'}], '保存成功后只隐藏，不再重新展开')
+})
+
+test('纯文本在搜索读取期间可输入，提交期间及结果核对时只读，失败后解锁', async () => {
+  const {m, workspace, render} = mount()
+  const path = '测试.txt'
+  await m.run({action: 'create', path, text: '原文'})
+  const area = () => byTag(render(), 'textarea')[0].props
+  assert.ok((await m.run({action: 'nativeBegin', id: 'read', path, reading: true})).success)
+  assert.equal(area().readOnly, false)
+  area().onChange({target: {value: '正在输入'}})
+  assert.ok((await m.run({action: 'nativeEnd', id: 'read'})).success)
+  assert.ok((await m.run({action: 'nativeBegin', id: 'write', path})).success)
+  assert.equal(area().readOnly, true)
+  const gate = Promise.withResolvers()
+  workspace.control.readGate = gate.promise
+  const ending = m.run({action: 'nativeEnd', id: 'write', failed: true, committed: false})
+  assert.equal(area().readOnly, true)
+  gate.resolve()
+  assert.equal((await ending).success, true)
+  assert.equal(area().readOnly, false)
+  assert.equal(area().value, '正在输入')
+  assert.equal(workspace.control.disk(path), '正在输入')
+})
+
+
+test('正文快捷键只处理手改，工具栏与对话共用 AI 历史', async () => {
+  assert.deepEqual(manualKeys.map(k => [k.key, k.preventDefault]), [['Mod-z', true], ['Mod-Shift-z', true]])
+  const {m, workspace, render} = mount()
+  const area = () => byTag(render(), 'textarea')[0].props
+  function press(shiftKey, metaKey = false) {
+    let prevented = false
+    area().onKeyDown({key: shiftKey ? 'Z' : 'z', shiftKey, ctrlKey: !metaKey, metaKey,
+      currentTarget: {scrollTop: 0}, nativeEvent: {}, preventDefault() { prevented = true }})
+    assert.ok(prevented)
+    return area().value
+  }
+  await m.run({action: 'create', path: '草稿.txt', text: '开头\n中间\n结尾'})
+  await nativeWrite(m, workspace.control, '起初\n中间\n后来')
+  assert.equal(press(false), '起初\n中间\n后来')
+  assert.ok(m.snapshot().canUndo)
+  area().onChange({target: {value: '起初\n中间手改\n后来', selectionEnd: 7}})
+  await button(render(), '撤销 AI 修改').props.onClick()
+  assert.equal(area().value, '开头\n中间手改\n结尾')
+  assert.equal(press(true), '开头\n中间手改\n结尾')
+  assert.ok(m.snapshot().canRedo)
+  assert.ok((await m.run({action: 'redo'})).success)
+  assert.equal(press(false, true), '起初\n中间\n后来')
+  assert.equal(press(true, true), '起初\n中间手改\n后来')
+  assert.equal(press(false), '起初\n中间\n后来')
+  assert.equal(press(true), '起初\n中间手改\n后来')
+  await m.run({action: 'create', path: '新稿.txt', text: '独立新稿'})
+  assert.equal(press(false), '独立新稿')
+})
+
+test('底栏说明 AI 历史冲突，保存失败时优先展示错误', async () => {
+  const {m, render} = mount()
+  await m.run({action: 'create', path: '稿.md', text: '原稿'})
+  m.set({historyNotice: '手改与 AI 修改重叠'})
+  const footer = () => text(byTag(render(), 'footer'))
+  assert.match(footer(), /手改与 AI 修改重叠/)
+  m.set({error: true, status: '磁盘写入失败'})
+  assert.match(footer(), /磁盘写入失败/)
+  assert.doesNotMatch(footer(), /手改与 AI 修改重叠/)
+})
+test('W-A 文档预览可编辑两种格式且不覆盖未保存原稿',async()=>{
+  for(const path of ['目录/a.md','目录/b.txt']){
+    const {slots,m,workspace,opened}=mount()
+    workspace.control.put(path,'预览正文')
+    const preview=slots.get('sidebar.right.tab.document.actions')
+    assert.equal(preview({sessionId:'s1',absolutePath:'a.pdf'}),null)
+    const [entry]=expand(preview({sessionId:'s1',absolutePath:path}))
+    assert.equal(text(entry.children),'编辑')
+    let confirms=0
+    m.bind({visible:()=>true,reveal:()=>++confirms>0})
+    await entry.props.onClick()
+    assert.equal(confirms,1)
+    assert.equal(m.snapshot().path,path)
+    assert.equal(m.snapshot().text,'预览正文')
+    assert.equal(opened.at(-1).kind,'writing')
+    const title=slots.get('sidebar.right.pane.tab.title')({sessionId:'s1'})
+    assert.equal(title.props.title,path)
+  }
+})
+
+test('W-B 真实客户端轮询同轮另存、核对、切回、关闭',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']})
+  const {m,workspace,start}=mount()
+  await m.run({action:'create',path:'a.md',text:'原稿'})
+  m.manual('最新')
+  m.bind({visible:()=>true,reveal:()=>true,paragraphs:()=>[]})
+  const queue=[{action:'copy',path:'b.md'},{action:'state'},{action:'open',path:'a.md'},{action:'close'}]
+  const replies=[]
+  m.call=async(action,data)=>action==='poll'?{id:'job',args:queue.shift()}:action==='claim'?{claimed:true}:replies.push(data.result)
+  const stop=start()
+  try {
+    for(const ms of [500,850,850,850]){
+      t.mock.timers.tick(ms)
+      await new Promise(resolve=>setImmediate(resolve))
+    }
+    assert.equal(replies.length,4)
+    for(const r of replies)assert.ok(r.success,r.error)
+    assert.deepEqual(replies.map(r=>r.path),['b.md','b.md','a.md','a.md'])
+    assert.ok(replies[3].closed)
+    assert.equal(workspace.control.disk('a.md'),'原稿')
+    assert.equal(workspace.control.disk('b.md'),'最新')
+  } finally {stop()}
+})
+
+test('另存保留子目录、多点文件名，取消后焦点回到快捷按钮',async()=>{
+  for(const ext of ['md','txt']){
+    const {m,render}=mount()
+    await m.run({action:'create',path:'目录/a.b.'+ext,text:'正文'})
+    const copy=button(render(),'另存副本')
+    let focused=false
+    copy.props.onClick({currentTarget:{focus(){focused=true}}})
+    const dialog=elements(render(),n=>n.props.role==='dialog')[0]
+    assert.equal(byTag([dialog],'input')[0].props.value,'目录/a.b-副本.'+ext)
+    byTag([dialog],'button')[0].props.onClick()
+    await new Promise(resolve=>setTimeout(resolve,10))
+    assert.ok(focused)
+  }
+})
+
+test('关闭保存失败前已打开另一种标签，不重新抢回写作视图',async()=>{
+  const {m,render,workspace,closeHandlers,opened,hostTabs}=mount()
+  await m.run({action:'create',path:'a.md',text:'磁盘'})
+  render()
+  m.manual('最新')
+  const gate=Promise.withResolvers()
+  workspace.control.saveGate=gate.promise
+  closeHandlers[0].handler('s1')
+  assert.ok(m.snapshot().saving)
+  hostTabs.push({kind:'document',id:'new'})
+  workspace.control.failSaves=()=> '保存失败'
+  gate.resolve()
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(opened.length,0)
+  assert.equal(workspace.control.drafts()[0].text,'最新')
+  assert.equal(workspace.control.disk('a.md'),'磁盘')
+})
+
+test('恢复后底栏与磁盘、内存分别核对',async()=>{
+  const {m,workspace,render}=mount()
+  const first=workspace.createEditor('s1')
+  await first.run({action:'create',path:'稿.md',text:'磁盘'})
+  first.manual('草稿')
+  first.flushStash()
+  assert.ok(await m.open('read','稿.md'))
+  assert.match(text(byTag(render(),'footer')),/已恢复草稿，尚未保存/)
+  assert.ok(m.snapshot().dirty)
+  assert.equal(m.snapshot().text,'草稿')
+  assert.equal(workspace.control.disk('稿.md'),'磁盘')
+})
+
+test('Markdown 快捷键执行真实 CodeMirror 命令，外部变化不进手改历史',async()=>{
+  const {EditorState,Transaction}=await import('./markdown/node_modules/@codemirror/state/dist/index.js')
+  const {history}=await import('./markdown/node_modules/@codemirror/commands/dist/index.js')
+  let state=EditorState.create({doc:'初稿',extensions:[history()]})
+  const press=i=>manualKeys[i].run({state,dispatch(tr){state=tr.state}})
+  state=state.update({changes:{from:2,insert:'手改'}}).state
+  state=state.update({changes:{from:0,insert:'AI'},annotations:Transaction.addToHistory.of(false)}).state
+  assert.ok(press(0))
+  assert.equal(state.doc.toString(),'AI初稿')
+  assert.equal(press(0),false)
+  assert.ok(press(1))
+  assert.equal(state.doc.toString(),'AI初稿手改')
+})
+
+test('Markdown 两种模式明确当前选中状态，纯文本无模式操作',async()=>{
+  const {m,render}=mount()
+  await m.run({action:'create',path:'a.md',text:'**正文**'})
+  for(const label of ['源码','排版']){
+    const tree=render()
+    assert.equal(button(tree,label)?.props['aria-pressed'],false)
+    assert.equal(button(tree,label==='源码'?'排版':'源码')?.props['aria-pressed'],true)
+    button(tree,label).props.onClick()
+    assert.equal(m.snapshot().source,label==='源码')
+    assert.equal(m.snapshot().text,'**正文**')
+  }
+  await m.run({action:'create',path:'a.txt',text:'正文'})
+  for(const label of ['排版','源码'])assert.equal(button(render(),label),undefined)
+})
+
+test('W-B 已保存但展开失败后允许同轮重开原文件',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']})
+  const {m,workspace,start}=mount()
+  const queue=[{action:'create',path:'a.md',text:'正文'},{action:'open',path:'a.md'}]
+  const replies=[]
+  m.bind({visible:()=>true,reveal:()=>{if(!replies.length)throw Error('展开失败');return true}})
+  m.call=async(action,data)=>action==='poll'?{id:'job',args:queue.shift()}:action==='claim'?{claimed:true}:replies.push(data.result)
+  const stop=start()
+  try{
+    for(const ms of [500,850]){
+      t.mock.timers.tick(ms)
+      await new Promise(resolve=>setImmediate(resolve))
+    }
+    assert.equal(replies[0].saved,true)
+    assert.equal(replies[0].success,false)
+    assert.equal(replies[1].success,true,replies[1].error)
+    assert.equal(workspace.control.calls.filter(c=>c.action==='create').length,1)
+  }finally{stop()}
+})
+
+test('窄栏浮层跟随系统主题，工具栏和底栏留在滚动正文之外',async()=>{
+  const {m,render}=mount()
+  await m.run({action:'create',path:'a.md',text:'正文'})
+  button(render(),'另存副本').props.onClick({currentTarget:null})
+  const tree=render()
+  const dialog=elements(tree,node=>node.props.role==='dialog')[0]
+  assert.doesNotMatch(dialog.props.style.background,/#fff|white/i)
+  assert.match(styles(tree),/\.kw-pane[^{}]*footer[^{}]*\{[^}]*flex-shrink:0/)
+  assert.match(styles(tree),/\.kw-recovery\{[^}]*max-height:[^}]*overflow:auto/)
+})
+
+test('宿主工具栏、菜单与副本弹窗保留定位和焦点', async () => {
+  const calls = {}
+  const stub = (name, render) => props => {
+    calls[name] = props
+    return render(props)
+  }
+  const {m, render} = mount('host', {
+    Button: stub('Button', props => ({type:'button', props})),
+    Input: stub('Input', props => ({type:'input', props})),
+    Tooltip: stub('Tooltip', props => props.children),
+    Menu: stub('Menu', props => props.anchor),
+    Modal: stub('Modal', props => [props.children, props.footer]),
+    SegmentedControl() { throw Error('tab 无法匹配 W02 的 button 定位') },
+  })
+  render()
+  assert.equal(calls.Input?.['aria-label'], '文稿路径')
+  await m.run({action:'create',path:'稿.md',text:'正文'})
+  const tree = render()
+  assert.equal(button(tree,'源码').props['aria-pressed'], false)
+  assert.equal(calls.Button['aria-label'], '更多')
+  assert.equal(calls.Tooltip.label, '新建、打开或另存文稿')
+  let focused = false
+  const more = button(tree,'更多')
+  more.props.ref.current = {focus(){focused = true}}
+  more.props.onClick()
+  render()
+  assert.equal(calls.Menu.open,true)
+  let menuName
+  calls.Menu.items[0].label.props.ref({closest(selector){
+    assert.equal(selector,'[role="menu"]')
+    return {setAttribute(key,value){if(key==='aria-label')menuName=value}}
+  }})
+  assert.equal(menuName,'文稿更多操作')
+  assert.deepEqual(calls.Menu.items.map(i=>text(expand(i.label))), ['新建文稿','打开文稿','另存副本'])
+  calls.Menu.onSelect(calls.Menu.items[2].id)
+  const dialog = render()
+  assert.equal(calls.Menu.open,false)
+  assert.equal(calls.Modal.open,true)
+  assert.equal(calls.Modal.title,'另存副本')
+  assert.equal(calls.Input['aria-label'],'副本文件名')
+  assert.equal(calls.Input.value,'稿-副本.md')
+  assert.ok('data-modal-autofocus' in calls.Input)
+  assert.ok(byTag(dialog,'button').some(b=>text(b.children)==='确认'))
+  calls.Modal.onClose()
+  await new Promise(resolve=>setTimeout(resolve,0))
+  assert.ok(focused)
 })

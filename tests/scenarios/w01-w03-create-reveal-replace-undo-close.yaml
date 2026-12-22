@@ -8,7 +8,6 @@ steps:
       - tool: writing_editor
         args: {action: create, path: 老街.md, text: "雨后的老街很安静。\n\n桥边有人在等渡船。\n\n晚饭的香味飘出巷口。"}
     expect:
-      system_counts: {"Writing collaboration": 1, "你是「一起探索」的智能伙伴": 0}
       tools:
         - name: writing_editor
           args: {action: create, path: 老街.md}
@@ -30,14 +29,16 @@ steps:
       unchanged: [老街.md]
   - say: 把第二段改成“桥边的灯亮了，行人收起伞慢慢回家。”，其他段落不变。
     script:
-      - {tool: writing_editor, args: {action: replace, query: 桥边有人在等渡船。, text: 桥边的灯亮了，行人收起伞慢慢回家。}}
+      - {tool: read, args: {file_path: 老街.md}}
+      - {tool: edit, args: {file_path: 老街.md, old_string: 桥边有人在等渡船。, new_string: 桥边的灯亮了，行人收起伞慢慢回家。}}
     expect:
       tools:
-        - {name: writing_editor, args: {action: replace, query: 桥边有人在等渡船。}}
+        - {name: read, args: {file_path: 老街.md}, result_contains: [桥边有人在等渡船。]}
+        - {name: edit, args: {file_path: 老街.md, old_string: 桥边有人在等渡船。, new_string: 桥边的灯亮了，行人收起伞慢慢回家。}}
       ui:
         - {role: textbox, name: 写作正文, contains: 桥边的灯亮了，行人收起伞慢慢回家。}
       files:
-        老街.md: {contains: [雨后的老街很安静。, 桥边的灯亮了，行人收起伞慢慢回家。, 晚饭的香味飘出巷口。], absent: [桥边有人在等渡船。]}
+        老街.md: {equals: "雨后的老街很安静。\n\n桥边的灯亮了，行人收起伞慢慢回家。\n\n晚饭的香味飘出巷口。"}
   - say: 撤销刚才的修改。
     script:
       - {tool: writing_editor, args: {action: undo}}
@@ -57,7 +58,7 @@ steps:
       ui:
         - {role: textbox, name: 写作正文, contains: 桥边的灯亮了，行人收起伞慢慢回家。}
       files:
-        老街.md: {contains: [桥边的灯亮了，行人收起伞慢慢回家。], absent: [桥边有人在等渡船。]}
+        老街.md: {equals: "雨后的老街很安静。\n\n桥边的灯亮了，行人收起伞慢慢回家。\n\n晚饭的香味飘出巷口。"}
   - say: 保存好，收起文稿。
     script:
       - {tool: writing_editor, args: {action: close}}
@@ -67,4 +68,4 @@ steps:
       ui:
         - {role: textbox, name: 写作正文, state: hidden}
       files:
-        老街.md: {contains: [桥边的灯亮了，行人收起伞慢慢回家。], absent: [桥边有人在等渡船。]}
+        老街.md: {equals: "雨后的老街很安静。\n\n桥边的灯亮了，行人收起伞慢慢回家。\n\n晚饭的香味飘出巷口。"}

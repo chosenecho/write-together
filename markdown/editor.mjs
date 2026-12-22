@@ -1,7 +1,9 @@
 import {EditorView,Decoration,WidgetType,keymap,placeholder} from '@codemirror/view'
-import {EditorState,StateField,StateEffect,Transaction} from '@codemirror/state'
-import {history,historyKeymap,defaultKeymap} from '@codemirror/commands'
+import {Compartment,EditorState,StateField,StateEffect,Transaction} from '@codemirror/state'
+import {history,historyKeymap,defaultKeymap,undo,redo,isolateHistory} from '@codemirror/commands'
+import {parser,GFM} from '@lezer/markdown'
 import {layout,visibleText,replacement} from './layout.mjs'
+import {changedRanges,mapSelection} from '../editor.mjs'
 
 class Glyph extends WidgetType {
   constructor(label){super();this.label=label}
@@ -19,9 +21,17 @@ const formatting=StateField.define({
   provide:field=>[EditorView.decorations.from(field,x=>x.decorations),
     EditorView.atomicRanges.of(view=>view.state.field(field).atoms)]
 })
-function format(doc,source) {
+export function format(doc,source) {
   const text=doc.toString()
   const parsed=source?{hidden:[],marks:[],lines:[],pairs:[]}:layout(text)
+  // Empty image alt text has no styled range. Hide the entire syntax only
+  // for parser-confirmed images, preserving fenced and inline code examples.
+  if(!source && text.includes('![]')){
+    parser.configure(GFM).parse(text).iterate({enter({name,from,to}){
+      if(name==='Image' && text.startsWith('![]',from))parsed.hidden.push({from,to,label:''})
+    }})
+    parsed.hidden.sort((a,b)=>a.from-b.from)
+  }
   const atoms=parsed.hidden.map(({from,to,label})=>
     Decoration.replace(label?{widget:new Glyph(label)}:{}).range(from,to))
   const all=[...atoms]
@@ -63,13 +73,57 @@ function selected(state) {
   return visibleText(text,from,to,parsed)
 }
 
+// Browser undo is reset when React assigns a new textarea value. Keep the
+// same mapped history as Markdown, without mounting a second EditorView.
+const externalChange=[Transaction.addToHistory.of(false),isolateHistory.of('full')]
+export const manualKeys=[
+  {key:'Mod-z',run:undo,preventDefault:true},
+  {key:'Mod-Shift-z',run:redo,preventDefault:true}
+]
+export function plainHistory(text) {
+  let state=EditorState.create({doc:text,extensions:[history()]})
+  return {
+    sync(next){
+      if(next===text)return
+      state=state.update({changes:changedRanges(text,next),annotations:externalChange}).state
+      text=next
+    },
+    input(el){
+      if(text===el.value)return
+      const changes=changedRanges(text,el.value)
+      const anchor=el.selectionEnd??el.value.length
+      const before=changes.at(-1).to
+      if(state.selection.main.head!==before)state=state.update({selection:{anchor:before}}).state
+      state=state.update({changes,selection:{anchor},userEvent:'input.type'}).state
+      text=el.value
+    },
+    step(shift){
+      const {run}=manualKeys[shift?1:0]
+      if(!run({state,dispatch(tr){state=tr.state}}))return
+      text=state.doc.toString()
+      return {text,caret:state.selection.main.head}
+    }
+  }
+}
+
+// CodeMirror schedules scrolling. Confirm geometry on a subsequent poll.
+export function revealPosition(view,pos){
+  const line=view.coordsAtPos(pos)
+  const viewport=view.scrollDOM.getBoundingClientRect()
+  if(line && line.top>=viewport.top-1 && line.bottom<=viewport.bottom+1)return true
+  view.dispatch({effects:EditorView.scrollIntoView(pos,{y:'center'})})
+  return false
+}
+
 export function mount(parent,m,onSelection) {
   let external=false,lastMark=null
+  const lock=new Compartment()
   const view=new EditorView({parent,doc:m.snapshot().text,extensions:[
-    theme,formatting,highlighted,EditorView.lineWrapping,history(),placeholder('从这里开始写…'),
+    lock.of(EditorState.readOnly.of(false)),theme,formatting,highlighted,EditorView.lineWrapping,history(),placeholder('从这里开始写…'),
     EditorView.contentAttributes.of({'aria-label':'写作正文',spellcheck:'false'}),
     EditorView.clipboardOutputFilter.of((raw,state)=>state.selection.main.empty?raw:selected(state)),
     EditorState.transactionFilter.of(tr=>{
+      if(tr.docChanged && !external && tr.startState.readOnly)return []
       if(!tr.docChanged || !tr.isUserEvent('input') && !tr.isUserEvent('delete') || tr.isUserEvent('input.type.compose')) return tr
       const {text,parsed}=tr.startState.field(formatting)
       if(!parsed.pairs.length) return tr
@@ -84,13 +138,10 @@ export function mount(parent,m,onSelection) {
       return count===1 && adjusted || tr
     }),
     keymap.of([{key:'Mod-s',run(){void m.save();return true}},
-      ...['Mod-z','Mod-Shift-z'].map((key,i)=>({key,run(){
-        const s=m.snapshot()
-        if(s.manualLast||!(i?s.canRedo:s.canUndo)) return false
-        void m.history(i?'redo':'undo');return true
-      }})),...historyKeymap,...defaultKeymap]),
+      ...manualKeys,...historyKeymap,...defaultKeymap]),
     EditorView.domEventHandlers({
-      compositionstart(){m.set({composing:true})},
+      beforeinput(e,v){if(v.state.readOnly){e.preventDefault();return true}},
+      compositionstart(e,v){if(!v.state.readOnly)m.set({composing:true})},
       compositionend(){setTimeout(()=>{m.set({composing:false});void m.save()},0)},
       keydown(e){if(e.key==='Escape')m.set({selected:false})}
     }),
@@ -119,11 +170,7 @@ export function mount(parent,m,onSelection) {
     },
     reveal(state){
       if(!visible()||current().text!==state.text) return false
-      if(state.mark) view.dispatch({effects:EditorView.scrollIntoView(state.mark.start,{y:'center'})})
-      return true
-    },
-    replacement(start,end,value){
-      return replacement(current().text,current().parsed,start,end,value)
+      return !state.mark || (lastMark===state.mark && revealPosition(view,state.mark.start))
     },
     quote(actions){
       const {from,to}=view.state.selection.main
@@ -142,21 +189,24 @@ export function mount(parent,m,onSelection) {
       if(lastMark!==s.mark) effects.push(flash.of(s.mark))
       lastMark=s.mark
       const changed=text!==s.text
-      const editable=String(!s.busy || !!s.nativeInput)
-      if(view.contentDOM.contentEditable!==editable)view.contentDOM.contentEditable=editable
+      // Keep the focused DOM node editable to the browser while rejecting
+      // document changes in CodeMirror, so a short commit need not blur it.
+      const locked=!!s.busy && !s.nativeInput
+      if(locked!==view.state.readOnly)effects.push(lock.reconfigure(EditorState.readOnly.of(locked)))
       if(!changed && !effects.length) return
       external=true
       try {
         // Limit external writes to the changed span so other selections and undo entries map through.
-        let changes
+        let changes,selection
         if(changed) {
-          let from=0,to=text.length,end=s.text.length
-          while(from<to && from<end && text[from]===s.text[from]) from++
-          while(to>from && end>from && text[to-1]===s.text[end-1]) {to--;end--}
-          changes={from,to,insert:s.text.slice(from,end)}
+          changes=changedRanges(text,s.text)
+          const current=view.state.selection.main
+          const range=mapSelection(text,s.text,current.from,current.to)
+          if(range)selection=current.anchor>current.head?
+            {anchor:range.end,head:range.start}:{anchor:range.start,head:range.end}
         }
-        view.dispatch({effects,changes,
-          annotations:Transaction.addToHistory.of(false)})
+        view.dispatch({effects,changes,selection,
+          annotations:changed?externalChange:Transaction.addToHistory.of(false)})
       } finally {external=false}
     },
     destroy(){view.destroy()}

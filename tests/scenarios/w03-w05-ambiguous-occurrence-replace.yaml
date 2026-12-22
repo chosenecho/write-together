@@ -1,5 +1,5 @@
 id: writing-W03-W05-ambiguous-occurrence-replace
-title: 重复原文先澄清，指定 occurrence 后只定位和替换第二处
+title: 重复句定位、原文未命中后重读、多处修改和全文重写
 plugins: [writing]
 covers: [W03, W04, W05]
 steps:
@@ -16,31 +16,70 @@ steps:
     script:
       - {tool: writing_editor, args: {action: reveal, query: 灯亮了。}}
     expect:
-      allow_tool_errors: true
       tools:
         - name: writing_editor
           args: {action: reveal, query: 灯亮了。}
-          result_contains: ['"success":false', '共匹配 2 处', 'occurrence']
+          error_contains: ['"success":false', '共匹配 2 处', 'occurrence']
       unchanged: [灯下.md]
   - say: 我说的是后面那处，定位第二处，再把第二处改成“灯灭了。”，其他地方不要动。
     script:
       - {tool: writing_editor, args: {action: reveal, query: 灯亮了。, occurrence: 2}}
-      - {tool: writing_editor, args: {action: replace, query: 灯亮了。, occurrence: 2, text: 灯灭了。}}
+      - {tool: read, args: {file_path: 灯下.md}}
+      - {tool: edit, args: {file_path: 灯下.md, old_string: 桥边有人。灯亮了。, new_string: 桥边有人。灯灭了。}}
     expect:
       tools:
         - {name: writing_editor, args: {action: reveal, query: 灯亮了。, occurrence: 2}, result_contains: ['"success":true', '"startLine":1', '灯亮了。']}
-        - {name: writing_editor, args: {action: replace, query: 灯亮了。, occurrence: 2}, result_contains: ['"success":true']}
+        - {name: read, args: {file_path: 灯下.md}, result_contains: [桥边有人。灯亮了。]}
+        - {name: edit, args: {file_path: 灯下.md, old_string: 桥边有人。灯亮了。, new_string: 桥边有人。灯灭了。}}
       ui:
         - {role: textbox, name: 写作正文, contains: 灯灭了。}
       files:
         灯下.md: {equals: "灯亮了。桥边有人。灯灭了。\n\n末尾段不同。"}
   - say: 在最后一段后面补一句“收尾一句。”，保留原来的内容。
     script:
-      - {tool: writing_editor, args: {action: replace, query: 末尾段不同。, mode: after, text: 收尾一句。}}
+      - {tool: read, args: {file_path: 灯下.md}}
+      - {tool: edit, args: {file_path: 灯下.md, old_string: 末尾段。, new_string: 末尾段。收尾一句。}}
+      - {tool: read, args: {file_path: 灯下.md}}
+      - {tool: edit, args: {file_path: 灯下.md, old_string: 末尾段不同。, new_string: 末尾段不同。收尾一句。}}
     expect:
       tools:
-        - {name: writing_editor, args: {action: replace, query: 末尾段不同。, mode: after}, result_contains: ['"success":true']}
+        - {name: read, args: {file_path: 灯下.md}, result_contains: [末尾段不同。]}
+        - {name: edit, error_contains: [未写入, reread]}
+        - {name: read, result_contains: [末尾段不同。]}
+        - {name: edit, args: {file_path: 灯下.md, old_string: 末尾段不同。, new_string: 末尾段不同。收尾一句。}}
       ui:
         - {role: textbox, name: 写作正文, contains: 末尾段不同。收尾一句。}
       files:
         灯下.md: {equals: "灯亮了。桥边有人。灯灭了。\n\n末尾段不同。收尾一句。"}
+  - say: 把桥边换成河边，最后一句改成“夜深了。”，文末加换行。
+    script:
+      - {tool: read, args: {file_path: 灯下.md}}
+      - tool: apply_patch
+        args:
+          input: |
+            *** Begin Patch
+            *** Update File: 灯下.md
+            @@
+            -灯亮了。桥边有人。灯灭了。
+            +灯亮了。河边有人。灯灭了。
+            @@
+            -末尾段不同。收尾一句。
+            +末尾段不同。夜深了。
+            *** End Patch
+    expect:
+      tools: [{name: read, result_contains: [收尾一句。]}, {name: apply_patch}]
+      ui:
+        - {role: textbox, name: 写作正文, contains: 河边有人。}
+        - {role: textbox, name: 写作正文, contains: 夜深了。}
+      files:
+        灯下.md: {equals: "灯亮了。河边有人。灯灭了。\n\n末尾段不同。夜深了。\n"}
+  - say: 全文重写为两段，第一段“灯下。”，第二段“人散了。”
+    script:
+      - {tool: read, args: {file_path: 灯下.md}}
+      - {tool: write, args: {file_path: 灯下.md, content: "灯下。\n\n人散了。"}}
+    expect:
+      tools: [{name: read, result_contains: [夜深了。]}, {name: write}]
+      ui:
+        - {role: textbox, name: 写作正文, contains: 人散了。}
+      files:
+        灯下.md: {equals: "灯下。\n\n人散了。"}

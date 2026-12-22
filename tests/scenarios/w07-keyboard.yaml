@@ -1,0 +1,54 @@
+id: writing-w07-keyboard
+title: Markdown 实际按键仅撤销手改，工具栏撤销 AI
+plugins: [writing]
+covers: [W02, W07]
+steps:
+  - say: 创建并打开按键.md。
+    script:
+      - {tool: writing_editor, args: {action: create, path: 按键.md, text: &original "旧稿"}}
+    expect:
+      tools:
+        - {name: writing_editor, args: {action: create, path: 按键.md}, result_contains: ['"saved":true']}
+      ui:
+        - {role: textbox, name: 写作正文, contains: 旧稿}
+      files:
+        按键.md: {equals: *original}
+  - say: 改成新稿。
+    script:
+      - {tool: read, args: {file_path: 按键.md}}
+      - {tool: edit, args: {file_path: 按键.md, old_string: 旧稿, new_string: 新稿}}
+    expect:
+      tools: [{name: read, result_contains: [旧稿]}, {name: edit}]
+      ui: [{role: textbox, name: 写作正文, contains: 新稿}]
+      files: {按键.md: {equals: 新稿}}
+  - do:
+      - {click: {role: textbox, name: 写作正文}}
+      - {press: Control+z}
+      - {wait: 800}
+    expect:
+      ui: [{role: textbox, name: 写作正文, contains: 新稿}]
+      unchanged: [按键.md]
+  - do:
+      - {press: Control+End}
+      - {press: x}
+      - {wait: 800}
+    expect:
+      ui: [{role: textbox, name: 写作正文, contains: 新稿x}]
+      files: {按键.md: {equals: 新稿x}}
+  - do:
+      - {press: Control+z}
+      - {wait: 800}
+    expect:
+      ui: [{role: textbox, name: 写作正文, contains: 新稿}]
+      files: {按键.md: {equals: 新稿}}
+  - do:
+      - {press: Control+Shift+z}
+      - {wait: 800}
+    expect:
+      ui: [{role: textbox, name: 写作正文, contains: 新稿x}]
+      files: {按键.md: {equals: 新稿x}}
+  - do:
+      - {click: {role: button, name: 撤销 AI 修改}}
+    expect:
+      ui: [{role: textbox, name: 写作正文, contains: 旧稿x}]
+      files: {按键.md: {equals: 旧稿x}}

@@ -1,7 +1,7 @@
 {
   "icon": "./icons/icon.png",
   "name": "dsh-writing",
-  "version": "0.3.11",
+  "version": "0.3.12",
   "description": "A standalone writing editor plugin for DeepSeek Harness",
   "repository": "github:ChosenEcho/write-together",
   "homepage": "https://github.com/ChosenEcho/write-together",
@@ -16,6 +16,7 @@
     "index.mjs",
     "native.mjs",
     "client.js",
+    "editor.mjs",
     "bundle.js",
     "cordis.patch.yml",
     "files.mjs",
@@ -42,8 +43,10 @@
     }
   },
   "scripts": {
+    "check": "node tests/check-plugin.mjs",
     "test": "npm --prefix markdown ci --ignore-scripts && node --test *.test.mjs",
-    "build:editor": "npm --prefix markdown ci --ignore-scripts && npm --prefix markdown run build"
+    "build:editor": "npm --prefix markdown ci --ignore-scripts && npm --prefix markdown run build",
+    "test:host": "python -B tests/host/run.py"
   },
   "peerDependencies": {
     "@deepseek-ai/dsh-tools": "^0.3.0-rc.2"

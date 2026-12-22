@@ -1,0 +1,93 @@
+id: writing-WR01-WR03-reread
+title: 三段起稿，引用第二处讨论后写回，同轮重读再润色，撤销保留两处手改
+plugins: [writing]
+covers: [W01, W04, W05, W06, W07, W10]
+steps:
+  - say: 写一篇三段的候车小品，用 Markdown 保存，在旁边展开给我看。
+    script:
+      - tool: writing_editor
+        args:
+          action: create
+          path: 候车.md
+          text: &draft "**傍晚**。路灯亮了，桥边等车的人都往前挪了一步。\n\n下雨了。路灯亮了，桥边等车的人都往前挪了一步。\n\n车来了。"
+    case: WR-01
+    expect:
+      tools:
+        - {name: writing_editor, args: {action: create}, result_contains: ['"saved":true']}
+      ui:
+        - {role: textbox, name: 写作正文, contains: 傍晚。路灯亮了}
+        - {role: textbox, name: 写作正文, contains: 下雨了。路灯亮了}
+        - {role: textbox, name: 写作正文, contains: 车来了。}
+        - {scope: footer, role: status, contains: 已保存}
+      files:
+        候车.md: {equals: *draft}
+  - do:
+      - {click: {role: button, name: 源码}}
+      - {select_source: &quote 路灯亮了，桥边等车的人都往前挪了一步。, occurrence: 2}
+      - {click: {role: button, name: 引用文本}}
+    case: WR-02
+    expect:
+      ui:
+        - {scope: composer, text: 路灯亮了，桥边等车的人都往前挪了…, exact: false}
+      unchanged: [候车.md]
+  - say: 这句话有别的写法吗？给两种，先别动原稿。
+    script:
+      - {tool: writing_editor, args: {action: state}}
+    reply: 可以写“灯下，人群往前挪了挪。”，也可以写“灯一亮，队伍便向前挪了一步。”
+    case: WR-02
+    expect:
+      quote: *quote
+      tools:
+        - {name: writing_editor, args: {action: state}, result_contains: ['"start":32', '"end":51', '"startLine":3', *quote]}
+      ui:
+        - {scope: main, text: 灯一亮，队伍便向前挪了一步。, exact: false}
+        - {role: textbox, name: 写作正文, contains: 下雨了。路灯亮了，桥边等车的人都往前挪了一步。}
+      unchanged: [候车.md]
+  - say: 用第一种改刚才引用的第二处，其他文字和格式保留。
+    script:
+      - {tool: grep, args: {pattern: 路灯亮了, path: 候车.md}}
+      - {tool: read, args: {file_path: 候车.md}}
+      - {tool: edit, args: {file_path: 候车.md, old_string: 下雨了。路灯亮了，桥边等车的人都往前挪了一步。, new_string: 下雨了。灯下，人群往前挪了挪。}}
+    case: WR-02
+    expect:
+      tools:
+        - {name: grep, result_contains: [路灯亮了]}
+        - {name: read, result_contains: ['**傍晚**。路灯亮了', 下雨了。路灯亮了]}
+        - {name: edit}
+      ui:
+        - {role: textbox, name: 写作正文, contains: 下雨了。灯下，人群往前挪了挪。}
+      files:
+        候车.md: {equals: "**傍晚**。路灯亮了，桥边等车的人都往前挪了一步。\n\n下雨了。灯下，人群往前挪了挪。\n\n车来了。"}
+  - say: 请把第二段润色一下，其他段落别动。
+    script:
+      - {tool: read, args: {file_path: 候车.md}}
+      - {tool: edit, pause_after_read: {path: 候车.md, contains: ["**傍晚**。路灯亮了，桥边等车的人都往前挪了一步。", 下雨了。灯下，人群往前挪了挪。, 车来了。]}, args: {file_path: 候车.md, old_string: 下雨了。灯下，人群往前挪了挪。, new_string: 雨落下来，人群在灯下缓缓向前。}}
+      - {tool: read, args: {file_path: 候车.md}}
+      - {tool: edit, args: {file_path: 候车.md, old_string: 下雪了。灯下，人群往前挪了挪。, new_string: 雪花飘下来，人群在灯下缓缓向前。}}
+    after_read:
+      - {select_source: 下雨, replace_with: 下雪}
+      - {select_source: 车来了。, replace_with: 末班车终于到了。}
+    case: WR-03
+    expect:
+      tools:
+        - {name: read, result_contains: [下雨了。灯下，人群往前挪了挪。, 车来了。]}
+        - {name: edit, error_contains: [未写入, reread]}
+        - {name: read, result_contains: [下雪了。灯下，人群往前挪了挪。, 末班车终于到了。]}
+        - {name: edit, args: {old_string: 下雪了。灯下，人群往前挪了挪。}}
+      ui:
+        - {role: textbox, name: 写作正文, contains: 雪花飘下来，人群在灯下缓缓向前。}
+        - {role: textbox, name: 写作正文, contains: 末班车终于到了。}
+      files:
+        候车.md: {equals: "**傍晚**。路灯亮了，桥边等车的人都往前挪了一步。\n\n雪花飘下来，人群在灯下缓缓向前。\n\n末班车终于到了。"}
+  - say: 只撤销刚才的润色，保留我改的天气和结尾。
+    script:
+      - {tool: writing_editor, args: {action: undo}}
+    case: WR-03
+    expect:
+      tools:
+        - {name: writing_editor, args: {action: undo}, result_contains: ['"success":true', '"canRedo":true']}
+      ui:
+        - {role: textbox, name: 写作正文, contains: 下雪了。灯下，人群往前挪了挪。}
+        - {role: textbox, name: 写作正文, contains: 末班车终于到了。}
+      files:
+        候车.md: {equals: "**傍晚**。路灯亮了，桥边等车的人都往前挪了一步。\n\n下雪了。灯下，人群往前挪了挪。\n\n末班车终于到了。"}

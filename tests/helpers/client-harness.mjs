@@ -1,15 +1,6 @@
-// L1 test harness for the shipped browser client (client.js) only.
-// It loads the real source in a vm context with an in-memory workspace, browser
-// storage and fetch so tests never touch real manuscripts or a live host.
-import {readFileSync} from 'node:fs'
-import vm from 'node:vm'
-
-const source = readFileSync(new URL('../../client.js', import.meta.url), 'utf8')
-const instrumented = source.replace(
-  'const editors=new Map()',
-  'const editors=new Map();globalThis.createEditor=editor',
-)
-if (instrumented === source) throw Error('client.js instrumentation point moved')
+// Isolated browser storage and file API for the real editor module.
+import {createEditor as makeEditor} from '../../editor.mjs'
+import assert from 'node:assert/strict'
 
 function memoryStorage(map, isBroken) {
   const guard = () => { if (isBroken()) throw Error('storage unavailable') }
@@ -48,6 +39,7 @@ export function createWorkspace(options = {}) {
     failCreates: null,
     saveGate: null,
     readGate: null,
+    createGate: null,
     lastPath: options.lastPath ?? '',
     set brokenStorage(value) { brokenStorage = value },
     get brokenStorage() { return brokenStorage },
@@ -93,11 +85,12 @@ export function createWorkspace(options = {}) {
         if (error) return {error}
         const file = files.get(data.path)
         if (!file) return {error: '文件不存在'}
-        if (file.version !== data.version) return {error: '文件版本已变化，未覆盖'}
+        if (file.version !== data.version) return {code:'FS_STALE_VERSION',error: '文件版本已变化，未覆盖'}
         return {version: put(data.path, data.text), workspaceId: control.workspace, filePath: data.path}
       }
       case 'create': {
         if (control.offline) throw new TypeError('Failed to fetch')
+        if (control.createGate) await control.createGate
         const error = control.failCreates?.(data)
         if (error) return {error}
         if (typeof data.text !== 'string') return {error: '缺少正文'}
@@ -117,46 +110,32 @@ export function createWorkspace(options = {}) {
   function createEditor(sessionId = 'test', editorOptions = {}) {
     const localStorage = memoryStorage(storage, () => brokenStorage)
     const sessionStorage = memoryStorage(editorOptions.sessionStorage ?? sessionStorageFor(sessionId), () => brokenStorage)
-    // Minimal React stand-in for rendering the registered slot components in
-    // ui-contract tests. The editor itself only calls createEditor().
-    const react = {
-      createElement(type, props, ...children) {
-        return {type, props: {...(props ?? {}), children}}
-      },
-      useSyncExternalStore(_subscribe, getSnapshot) { return getSnapshot() },
-      useState(initial) { return [typeof initial === 'function' ? initial() : initial, () => {}] },
-      useRef(initial) { return {current: initial} },
-      useLayoutEffect() {},
-      useEffect() {},
-    }
-    let plugin
-    const sandbox = {
-      crypto, AbortSignal, setTimeout, clearTimeout, setInterval, clearInterval, console, Intl,
+    return makeEditor(sessionId, {
+      crypto, AbortSignal, setTimeout, clearTimeout, localStorage, sessionStorage,
       requestAnimationFrame: callback => setTimeout(callback, 0),
-      cancelAnimationFrame: id => clearTimeout(id),
-      localStorage,
-      sessionStorage,
-      window: {__ModuleLoader__: {load(entry) {
-        plugin = entry.factory(name => name === 'react' ? react : {})
-      }}},
       async fetch(url, request) {
         let data
         try { data = JSON.parse(request.body) } catch { return {ok: false, status: 400, json: async () => ({})} }
         const result = JSON.parse(JSON.stringify(await handle(sessionId, data)))
         return {ok: true, status: 200, json: async () => result}
       },
-    }
-    sandbox.window.localStorage = localStorage
-    sandbox.window.sessionStorage = sessionStorage
-    sandbox.window.addEventListener = () => {}
-    sandbox.window.removeEventListener = () => {}
-    vm.runInNewContext(instrumented, sandbox, {filename: 'client.js'})
-    const model = sandbox.createEditor(sessionId)
-    Object.defineProperty(model, 'plugin', {value: plugin})
-    return model
+    })
   }
 
   return {control, createEditor, sessionStorageFor, storage}
 }
 
 export const createText = text => ({action: 'create', path: '父亲.md', text})
+
+// Simulate the host's file commit between the editor's two native bridge events.
+export async function nativeWrite(m, control, text, turnId) {
+  const {path} = m.snapshot()
+  const id = crypto.randomUUID()
+  const begin = await m.run({action: 'nativeBegin', id, path, turnId})
+  assert.equal(begin.success, true, begin.error)
+  assert.equal(begin.version, control.version(path))
+  const version = control.put(path, text)
+  const end = await m.run({action: 'nativeEnd', id, version, committed: true})
+  assert.equal(end.success, true, end.error)
+  assert.equal(m.snapshot().text, text.replace(/^\uFEFF/,'').replace(/\r\n?/g,'\n'))
+}

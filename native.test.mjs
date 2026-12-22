@@ -2,12 +2,15 @@
 // 原生工具的参数、权限与结果始终由宿主决定；这里只验证桥接的接管、保存、版本核对与释放。
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import {posix} from 'node:path'
 import {nativeBridge} from './native.mjs'
+import {createWorkspace} from './tests/helpers/client-harness.mjs'
 
 const baseCtx = {
   workspaceFiles: {scopeOf: async () => ({workspaceRoot: '/work'})},
   fs: {
-    resolve: async (path, {cwd} = {}) => path.startsWith('/') ? path : (cwd ?? '/work') + '/' + path,
+    resolve: async (path, {cwd} = {}) => posix.resolve(cwd ?? '/work', path),
+    contains: (parent, child) => child.startsWith(parent + '/'),
     processPath: path => path,
   },
 }
@@ -19,6 +22,40 @@ const call = (name = 'edit', args = {}, session = defaultSession) => ({
 const edit = (file_path = '稿.md', extra = {}) => call('edit', {file_path, ...extra})
 const read = (file_path = '稿.md') => call('read', {file_path})
 const active = () => new Map([['s', {path: '稿.md'}]])
+
+test('轮次以会话和当前 turn/start 为准，同轮追加不拆步，轮外不沿用上一轮', async () => {
+  const other = {id: 'other'}
+  const boundary = {openTurnStartSeq: 0, lastTurn: 1, lastStepStartSeq: 1}
+  const ctx = {...baseCtx, agents: {turnBoundaryOf: session =>
+    session === other ? {openTurnStartSeq: 0, lastTurn: 1} : boundary}}
+  const panes = active()
+  panes.set(other.id, {path: '稿.md'})
+  const begins = []
+  const bridge = nativeBridge(ctx, async (_, args) => {
+    if (args.action === 'nativeBegin') begins.push(args)
+    return {success: true}
+  }, panes)
+  const change = async session => {
+    await bridge(call('edit', {file_path: '稿.md'}, session), async () => ({isError: false}))
+    return begins.at(-1)
+  }
+  const first = await change(defaultSession)
+  assert.equal(typeof first.turnId, 'string')
+  assert.ok(first.turnId)
+  assert.notEqual((await change(other)).turnId, first.turnId)
+  // DSH admits next-step input without reopening the current turn.
+  boundary.lastStepStartSeq = 8
+  const followUp = await change(defaultSession)
+  assert.equal(followUp.turnId, first.turnId)
+  assert.notEqual(followUp.id, first.id)
+  boundary.openTurnStartSeq = null
+  assert.equal((await change(defaultSession)).turnId, undefined)
+  boundary.openTurnStartSeq = 15
+  boundary.lastTurn++
+  const next = await change(defaultSession)
+  assert.ok(next.turnId)
+  assert.notEqual(next.turnId, first.turnId)
+})
 
 test('原生操作先让编辑器保存手稿，再原样派发宿主工具并核对结果', async () => {
   const events = []
@@ -42,13 +79,90 @@ test('其他文件、远程宿主和非文件工具不经过编辑器桥接', as
   const bridge = nativeBridge(baseCtx, () => {throw Error('must not contact editor')}, active())
   const cases = [
     read('other.md'),
-    call('grep', {pattern: '旧'}),
+    call('grep', {pattern: '旧', path: 'other.md'}),
+    call('grep', {pattern: '旧', include: '*.js'}),
+    call('pwsh', {command: "Get-Content '副稿.md'"}),
+    call('pwsh', {command: "Copy-Item '稿.md' '副本.md'"}),
+    call('bash', {command: "head '稿.md'", workdir: '/other'}),
+    call('bash', {command: "echo '稿.md'"}),
     call('apply_patch', {input: '*** Begin Patch\n*** Update File: other.md\n@@\n-a\n+b\n*** End Patch'}),
     {...edit(), host: {id: 'remote'}},
     {...edit(), agent: undefined},
     {...edit(), agent: {session: {id: 'unknown'}}},
   ]
   for (const exec of cases) assert.equal(await bridge(exec, async () => 7), 7, exec.name)
+})
+
+test('定位和长行续读同步当前稿，组词结束前不派发，读取中仍可输入', async () => {
+  const path = '章节/一 稿.md'
+  const {control, createEditor} = createWorkspace()
+  const m = createEditor('s')
+  const prefix = '长'.repeat(2100)
+  await m.run({action:'create', path, text:prefix})
+  const bridge = nativeBridge(baseCtx, (_, args) => m.run(args), new Map([['s', {path}]]))
+  const tools = [
+    call('grep', {path, pattern:'原文'}),
+    call('grep', {path:'章节', pattern:'原文', include:'*.md'}),
+    call('grep', {pattern:'原文'}),
+    call('pwsh', {command:"(Get-Content -Raw -LiteralPath '/work/章节/一 稿.md').Substring(2100)"}),
+    call('bash', {command:"tail -c 30 './一 稿.md'", workdir:'章节'}),
+  ]
+  for (const [i, tool] of tools.entries()) {
+    m.set({composing:true})
+    m.manual(prefix + '原文' + i)
+    let ran = false
+    const pending = bridge(tool, async () => {
+      ran = true
+      assert.equal(m.snapshot().nativeInput, true)
+      assert.equal(control.disk(path), prefix + '原文' + i)
+      m.manual(prefix + '继续输入')
+      return {isError:false}
+    })
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(ran, false)
+    m.set({composing:false})
+    await pending
+    assert.ok(ran)
+    assert.equal(m.snapshot().text, prefix + '继续输入')
+  }
+  await m.save()
+  assert.equal(control.disk(path), prefix + '继续输入')
+})
+
+test('grep 和长行续读在保存失败时停止，不能返回过期正文', async () => {
+  const bridge = nativeBridge(baseCtx, async () => ({success:false,error:'保存失败'}), active())
+  for (const tool of [call('grep', {pattern:'段落'}), call('pwsh', {command:"Get-Content '.\\稿.md'"})])
+    await assert.rejects(bridge(tool, async () => assert.fail('stale read')), /保存失败/)
+})
+
+test('仅宿主明确拒绝写入时允许同轮重读，部分提交、已落盘和结果未知均停止', async () => {
+  const hooks = new Map(), ends = [], failures = []
+  const ctx = {...baseCtx, on:(name, fn) => hooks.set(name,fn)}
+  const bridge = nativeBridge(ctx, async (_, args) => {
+    if (args.action === 'nativeEnd') ends.push(args)
+    return {success:true}
+  }, active(), session => failures.push(session))
+  const error = code => ({isError:true, error:{info:{code}}})
+  const patch = call('apply_patch', {input:'*** Begin Patch\n*** Update File: 稿.md\n@@\n-a\n+b\n*** End Patch'})
+  for (const code of ['FS_EDIT_NOT_FOUND','FS_AMBIGUOUS_EDIT','FS_STALE_VERSION','FS_PATCH_MISMATCH','FS_NOT_OBSERVED']) {
+    await assert.rejects(bridge(code === 'FS_PATCH_MISMATCH' ? patch : edit(), async () => error(code)), /未写入.*reread/)
+    assert.equal(ends.at(-1).stale, true)
+    assert.equal(ends.at(-1).committed, false)
+  }
+  assert.equal(failures.length, 0)
+  await bridge(patch, async () => ({isError:false, value:{phase:'commit', operations:[{status:'completed'},{status:'unknown'}]}}))
+  assert.equal(ends.at(-1).failed, true)
+  assert.equal(ends.at(-1).stale, false)
+  const exec = edit()
+  await bridge(exec, async () => {
+    hooks.get('fs/observed')('/work/稿.md', {kind:'present',version:'v2'}, exec)
+    return error('FS_STALE_VERSION')
+  })
+  assert.equal(ends.at(-1).committed, true)
+  assert.equal(ends.at(-1).stale, false)
+  await bridge(edit(), async () => ({...error('FS_IO_ERROR'),value:'FS_EDIT_NOT_FOUND'}))
+  assert.equal(ends.at(-1).stale, false)
+  assert.equal(failures.length, 3)
 })
 
 test('编辑器未确认保存时拒绝派发原生工具，失败由宿主结果原样返回', async () => {
@@ -222,28 +336,32 @@ test('原生文件意图带上文稿版本：写入要求 replaceIfVersion，编
   assert.equal(requests[1].version, 'v2')
 })
 
-test('读取后外部修改文稿：整篇写入被拒绝，精确编辑仍交给宿主按当前原文匹配', async () => {
+test('读取后手改：旧写入和精确修改均拒绝，重读后同轮可继续', async () => {
   let version = 'one'
   const context = {...baseCtx, fs: {...baseCtx.fs, stat: async () => ({version})}}
   let beginVersion = 'one'
+  const finishes = []
   const bridge = nativeBridge(context, async (sid, args) => {
     if (args.action === 'nativeBegin') return {success: true, version: beginVersion}
+    finishes.push(args)
     return {success: true}
-  }, active())
+  }, active(), () => assert.fail('known no-write must not block this turn'))
   await bridge(read(), async () => ({isError: false}))
   version = 'two'
   beginVersion = 'two'
   await assert.rejects(bridge(call('write', {file_path: '稿.md', content: '整篇重写'}), async () => assert.fail('must not write')), /读取后文稿已变化/)
 
-  // 编辑器确认磁盘已是新版本，但本次会话只读过旧版：精确 edit 允许到达宿主，
-  // 由宿主按旧文字匹配并失败，不会把旧内容整篇写回。
+  await assert.rejects(bridge(edit(), async () => assert.fail('stale edit')), /未写入.*reread/)
+  assert.equal(finishes.at(-1).stale, true)
+  assert.equal(finishes.at(-1).committed, false)
+  await bridge(read(), async () => ({isError: false}))
   let dispatched = 0
-  const exact = await bridge(edit('稿.md', {old_string: '旧原文', new_string: '新原文'}), async () => {
+  const exact = await bridge(edit('稿.md', {old_string: '手改', new_string: '新原文'}), async () => {
     dispatched++
-    return {isError: true, value: 'old_string not found'}
+    return {isError: false}
   })
   assert.equal(dispatched, 1)
-  assert.equal(exact.isError, true)
+  assert.equal(exact.isError, false)
 })
 
 test('同一会话的多个窗口都保存并核对同一文件，各自使用自己的 epoch', async () => {
@@ -347,4 +465,52 @@ test('nativeEnd 确认失败时报告且不重放已执行的写入，后续操�
   await bridge(edit(), async () => {ran++; return {isError: false}})
   assert.equal(ran, 1)
   assert.deepEqual(requests.map(request => request.action), ['nativeBegin', 'nativeEnd', 'nativeBegin', 'nativeEnd'])
+})
+for(const readCall of [call('grep',{path:'.'}),call('pwsh',{command:"Get-Content '稿.md'"})]){
+  test(readCall.name+' 读取后手改须先重读',async()=>{
+    let version='v1'
+    const bridge=nativeBridge({...baseCtx,fs:{...baseCtx.fs,stat:async()=>({version})}},async()=>({success:true,version}),active())
+    await bridge(readCall,async()=>({isError:false}))
+    version='v2'
+    let writes=0
+    const write=()=>bridge(edit(),async()=>{writes++;return {isError:false}})
+    await assert.rejects(write(),/reread/)
+    assert.equal(writes,0)
+    await bridge(read(),async()=>({isError:false}))
+    await write()
+    assert.equal(writes,1)
+  })
+}
+
+test('原生全文写入超出 1 MiB 时不能先写盘再报错',async()=>{
+  const bridge=nativeBridge(baseCtx,async()=>({success:true}),active())
+  let writes=0
+  await assert.rejects(bridge(call('write',{file_path:'稿.md',content:'汉'.repeat(350000)}),async()=>{writes++;return {isError:false}}),/1 MiB/)
+  assert.equal(writes,0)
+})
+
+test('多窗口查找和补丁按各稿分别核对版本和实际提交',async()=>{
+  const peers=['a.md','b.md'].map((path,i)=>({path,owner:path,epoch:i}))
+  const versions={'a.md':'a1','b.md':'b1'},hooks={},ended=[]
+  const ctx={...baseCtx,on:(name,f)=>{hooks[name]=f},fs:{...baseCtx.fs,stat:async file=>({version:versions[posix.basename(file)]})}}
+  const bridge=nativeBridge(ctx,async(_,args,owner)=>{
+    if(args.action==='nativeEnd')ended.push([owner,args.version,args.committed])
+    return {success:true,version:versions[owner]}
+  },new Map([['s',{peers}]]))
+  await bridge(call('grep',{path:'.'}),async()=>({isError:false}))
+  versions['b.md']='changed'
+  await assert.rejects(bridge(edit('b.md'),async()=>assert.fail('不能覆盖手改')),/reread/)
+  await bridge(read('b.md'),async()=>({isError:false}))
+  const exec=call('apply_patch',{input:'*** Begin Patch\n*** Update File: a.md\n@@\n-a\n+b\n*** Update File: b.md\n@@\n-b\n+c\n*** End Patch'})
+  ended.length=0
+  await bridge(exec,async()=>{
+    for(const {path} of peers){
+      const target='/work/'+path
+      const intent=await hooks['fs/edit-intent'](target,exec,async()=>undefined)
+      assert.equal(intent.version,versions[path])
+      hooks['fs/observed'](target,{version:path+'-new'},exec)
+    }
+    return {isError:false}
+  })
+  assert.deepEqual(ended,[['a.md','a.md-new',true],['b.md','b.md-new',true]])
 })

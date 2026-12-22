@@ -1,0 +1,32 @@
+id: writing-W06-range
+title: 长稿尾部手改后分别用 grep、原生读取及 PowerShell 分段读取
+plugins: [writing]
+covers: [W06]
+steps:
+  - say: 新建长篇.txt，打开给我。
+    script:
+      - {tool: writing_editor, args: {action: create, path: 长篇.txt, text: "$LONG_BODY旧结尾"}}
+    expect:
+      tools: [{name: writing_editor, result_contains: ['"saved":true']}]
+      files: {长篇.txt: {equals: "$LONG_BODY旧结尾"}}
+      ui: [{role: textbox, name: 写作正文, value: "$LONG_BODY旧结尾"}]
+  - say: 请核对末行的暗号和它的上一行。
+    before_send:
+      - {fill: {role: textbox, name: 写作正文}, value: &new "$LONG_BODY暗号尾部🌊汉字"}
+    script:
+      - {tool: grep, args: {pattern: 暗号, path: 长篇.txt}}
+      - {tool: read, args: {file_path: 长篇.txt, offset: 2200, limit: 2}}
+      - tool: pwsh
+        args:
+          description: Read last two lines
+          workdir: "$WORKSPACE"
+          command: Get-Content -LiteralPath '长篇.txt' -Encoding utf8 -Tail 2
+    expect:
+      tools:
+        - {name: grep, result_contains: [暗号尾部🌊汉字]}
+        - {name: read, result_contains: [第2200行, 暗号尾部🌊汉字]}
+        - {name: pwsh, result_contains: [第2200行, 暗号尾部🌊汉字]}
+      files: {长篇.txt: {equals: *new}}
+      ui:
+        - {role: textbox, name: 写作正文, value: *new}
+        - {scope: footer, role: status, contains: 已保存}
