@@ -1150,7 +1150,7 @@ test('W08 延迟的打开结果在手动关闭后不会把旧视图抢回来', a
   assert.equal(m.snapshot().busy, true)
   await m.close(() => {reopened++})
   assert.equal(m.snapshot().path, '父亲.md')
-  assert.equal(workspace.sessionStorageFor('s1').get('writing-hidden:s1'), '1')
+  assert.equal(workspace.sessionStorageFor('s1').get('dsh-writing:v2:hidden:s1'), '1')
   release()
   control.readGate = null
   assert.equal(await opening, false)
@@ -1302,7 +1302,7 @@ test('W08 手动关闭先保存；保存失败或组词未完成时重新展开�
   assert.equal(reopened, 2)
   assert.equal(control.disk('父亲.md'), '新稿')
   assert.equal(m.snapshot().dirty, false)
-  assert.equal(workspace.sessionStorageFor('s1').get('writing-hidden:s1'), '1')
+  assert.equal(workspace.sessionStorageFor('s1').get('dsh-writing:v2:hidden:s1'), '1')
   const late = await m.run({action: 'reveal', paragraph: 1}, null, beforeClose)
   assert.equal(late.success, false)
   assert.match(late.error, /关闭或切换/)
@@ -1318,7 +1318,7 @@ test('W08 对话关闭保存成功后隐藏并记下标记；组词未完成时�
   assert.equal(closed.closed, true)
   assert.equal(hidden, 1)
   assert.equal(first.control.disk('父亲.md'), '手改')
-  assert.equal(first.workspace.sessionStorageFor('s1').get('writing-hidden:s1'), '1')
+  assert.equal(first.workspace.sessionStorageFor('s1').get('dsh-writing:v2:hidden:s1'), '1')
 
   const second = setup()
   await second.m.run(doc('原文'))
@@ -1400,7 +1400,7 @@ test('W08 已保存但宿主展开抛错时报告展示失败，重试 open 只�
 
 test('W08 restore 优先恢复本会话上次文稿，没有记录时退回最后一次成功的写作操作', async () => {
   const bySession = createWorkspace({files: {'甲.md': '甲文'}})
-  bySession.sessionStorageFor('s1').set('writing:s1', '甲.md')
+  bySession.sessionStorageFor('s1').set('dsh-writing:v2:path:s1', '甲.md')
   const a = bySession.createEditor('s1')
   assert.equal(await a.restore(), true)
   assert.equal(a.snapshot().path, '甲.md')
@@ -1414,7 +1414,7 @@ test('W08 restore 优先恢复本会话上次文稿，没有记录时退回最�
   assert.deepEqual(byLast.control.calls.map(call => call.action), ['last', 'read'])
 
   const hidden = createWorkspace({files: {'甲.md': '甲文'}, lastPath: '甲.md'})
-  hidden.sessionStorageFor('s1').set('writing-hidden:s1', '1')
+  hidden.sessionStorageFor('s1').set('dsh-writing:v2:hidden:s1', '1')
   const closed = hidden.createEditor('s1')
   assert.equal(await closed.restore(), undefined)
   assert.equal(closed.snapshot().path, '')

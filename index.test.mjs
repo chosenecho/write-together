@@ -1,10 +1,8 @@
-// L2 宿主契约的单元补充：加载真实的 index.mjs，核对工具注册、路由鉴权、会话回放与资源释放。
+import {Manuscripts} from './service.mjs'
+import {fixture} from './tests/helpers/workspace.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {registerHooks} from 'node:module'
-import {createServer} from 'node:http'
-import {once} from 'node:events'
-
 registerHooks({
   resolve(specifier, context, nextResolve) {
     if (specifier === '@deepseek-ai/dsh-tools') {
@@ -13,7 +11,7 @@ registerHooks({
     return nextResolve(specifier, context)
   },
 })
-const plugin = await import('./index.mjs')
+const plugin = await import('./tools.mjs')
 
 function load(overrides = {}) {
   const tools = [], routes = [], sections = [], contexts = [], hooks = new Map(), cleanups = []
@@ -30,34 +28,14 @@ function load(overrides = {}) {
     webServer: {register(route) {routes.push(route); return () => {}}},
     ...overrides,
   }
-  plugin.apply(ctx)
-  return {ctx, tools, routes, sections, contexts, hooks, cleanups}
-}
-
-async function post(route, body, headers = {}) {
-  let status = 200
-  let payload = ''
-  const responseHeaders = {}
-  const request = {
-    method: 'POST',
-    headers: {'x-ka-writing': '1', ...headers},
-    setEncoding() {},
-    async *[Symbol.asyncIterator]() {
-      yield typeof body === 'string' ? body : JSON.stringify(body)
-    },
-  }
-  const response = {
-    setHeader(name, value) {responseHeaders[name.toLowerCase()] = value},
-    writeHead(code, extra) {status = code; Object.assign(responseHeaders, extra ?? {}); return this},
-    end(data) {if (data !== undefined) payload += typeof data === 'string' ? data : Buffer.from(data).toString(); return this},
-  }
-  await route.handler(request, response)
-  return {status, headers: responseHeaders, body: payload ? JSON.parse(payload) : undefined}
+  const service=new Manuscripts(ctx,overrides.table??new Map())
+  plugin.apply(ctx,service)
+  return {service,ctx, tools, routes, sections, contexts, hooks, cleanups}
 }
 
 test('apply 常驻注册唯一的 writing_editor、写作提示与视图上下文', () => {
   assert.equal(plugin.name, 'dsh-writing')
-  for (const service of ['webServer', 'workspaceFiles', 'fs', 'workingDirectory', 'tools', 'sessions', 'agents', 'systemPrompt'])
+  for (const service of ['typert','storageDomain', 'workspaceFiles', 'fs', 'workingDirectory', 'tools', 'sessions', 'agents', 'systemPrompt'])
     assert.ok(plugin.inject.includes(service), service)
 
   const {tools, sections, contexts} = load()
@@ -90,6 +68,7 @@ test('apply 常驻注册唯一的 writing_editor、写作提示与视图上下�
   assert.match(guidance, /reread and continue in this turn/)
   assert.match(guidance, /unconfirmed, stop and report/)
   assert.match(guidance, /reopen.*without writing again/)
+  assert.match(guidance, /Never retry or poll for display/)
   assert.doesNotMatch(guidance + JSON.stringify(tool.parameters) + tool.description, /longText|replace|documentTarget/i)
 
   assert.equal(contexts.length, 1)
@@ -98,148 +77,6 @@ test('apply 常驻注册唯一的 writing_editor、写作提示与视图上下�
   assert.equal(view.order, 520)
   assert.equal(view.interpolate, false)
   assert.equal(view.text({session: {id: 's'}}), '')
-})
-
-test('路由 /ka-writing 需要鉴权、只接受带自定义头的同源或桌面转发 POST', async t => {
-  const {routes} = load()
-  assert.equal(routes.length, 1)
-  const route = routes[0]
-  assert.equal(route.path, '/ka-writing')
-  assert.equal(route.auth, 'required')
-  const server = createServer((req, res) => Promise.resolve(route.handler(req, res)).catch(() => res.writeHead(500).end()))
-  t.after(async () => {server.closeAllConnections(); await new Promise(resolve => server.close(resolve))})
-  server.listen(0, '127.0.0.1')
-  await once(server, 'listening')
-  const origin = 'http://127.0.0.1:' + server.address().port
-  const request = (headers = {}, method = 'POST') => fetch(origin + '/ka-writing', {
-    method,
-    headers: {'Content-Type': 'application/json', 'x-ka-writing': '1', ...headers},
-    ...(method === 'POST' ? {body: JSON.stringify({sessionId: 'synthetic', action: 'poll'})} : {}),
-  })
-
-  let response = await request()
-  assert.equal(response.status, 200, '桌面转发、无 Origin/Fetch-Site 的 POST')
-  assert.equal(response.headers.get('cache-control'), 'no-store')
-  assert.deepEqual(await response.json(), {})
-  response = await request({origin, 'sec-fetch-site': 'same-origin'})
-  assert.equal(response.status, 200)
-  await response.json()
-
-  for (const headers of [
-    {origin: 'https://foreign.invalid'},
-    {origin: 'null'},
-    {origin: 'http://127.0.0.1:1'},
-    {'sec-fetch-site': 'cross-site'},
-    {'sec-fetch-site': 'same-site'},
-    {'x-ka-writing': ''},
-    {'x-ka-writing': '0'},
-  ]) {
-    response = await request(headers)
-    assert.equal(response.status, 403, JSON.stringify(headers))
-    assert.equal(response.headers.get('cache-control'), 'no-store')
-  }
-  response = await request({}, 'GET')
-  assert.equal(response.status, 403)
-  response = await request({}, 'PUT')
-  assert.equal(response.status, 403)
-})
-
-test('直接执行拒绝旧操作、内部桥接和未知操作，不占用队列', async () => {
-  const {tools, routes} = load()
-  const session = {id: 's'}
-  for (const action of ['longText', 'replace', 'find', 'nativeBegin', 'nativeEnd', 'unknown', undefined]) {
-    const result = await tools[0].execute({action}, {agent: {session}})
-    assert.equal(JSON.parse(result).success, false)
-  }
-  assert.deepEqual((await post(routes[0], {sessionId: 's', action: 'poll', owner: 'main'})).body, {})
-})
-
-test('轮询可重试直到领取，领取后不重放；并发写入被拒绝，结果只交给对应调用', async () => {
-  const {tools, routes} = load()
-  const tool = tools[0]
-  const route = routes[0]
-  const send = (action, id, extra = {}) => post(route, {sessionId: 's', action, id, ...extra}).then(result => result.body)
-  for (const request of [{action: 'state'}, {action: 'reveal', query: '春雨', occurrence: 2}, {action: 'reveal', target: 'selection-id'}]) {
-    const session = {id: 's'}
-    const pending = tool.execute(request, {agent: {session}})
-    assert.equal(typeof pending.then, 'function')
-    const busy = await tool.execute({action: 'state'}, {agent: {session}})
-    assert.equal(JSON.parse(busy).success, false)
-    assert.match(JSON.parse(busy).error, /编辑器忙|无会话/)
-    const {id, args} = await send('poll', undefined, {owner: 'main'})
-    assert.ok(id)
-    assert.deepEqual(args, request)
-    assert.equal((await send('poll', undefined, {owner: 'main'})).id, id)
-    assert.equal((await send('claim', id, {owner: 'other'})).claimed, undefined)
-    assert.equal((await send('claim', id, {owner: 'main'})).claimed, true)
-    assert.equal((await send('claim', id, {owner: 'main'})).claimed, false)
-    assert.deepEqual(await send('poll', undefined, {owner: 'main'}), {})
-    let settled = false
-    pending.then(() => {settled = true})
-    assert.deepEqual(await send('ack', id, {owner: 'other', result: {success: true, value: 'wrong owner'}}), {})
-    assert.deepEqual(await send('ack', 'wrong-id', {owner: 'main', result: {success: true, value: 'wrong id'}}), {})
-    assert.equal((await send('poll', undefined, {owner: 'other'})).id, undefined)
-    await new Promise(resolve => setImmediate(resolve))
-    assert.equal(settled, false, '其他窗口或错误任务 ID 的 ack 不得结束调用')
-    await send('ack', id, {owner: 'main', result: {success: true, value: 1}})
-    assert.deepEqual(JSON.parse(await pending), {success: true, value: 1})
-  }
-  const noSession = await tool.execute({action: 'state'}, {})
-  assert.equal(JSON.parse(noSession).success, false)
-  assert.match(JSON.parse(noSession).error, /无会话/)
-})
-
-test('系统上下文只在单一、可见且几分钟内上报的窗格给出快照，隐藏或多窗格时为空', async () => {
-  const {contexts, routes} = load()
-  const view = contexts[0]
-  const route = routes[0]
-  const poll = (current, extra = {}) => post(route, {
-    sessionId: 's', action: 'poll', owner: 'main', current, visible: true, epoch: 1, ...extra,
-  })
-  const hint = (id = 's') => view.text({session: {id}})
-  const snapshot = () => JSON.parse(hint().slice(hint().indexOf('{')))
-
-  await poll('初稿.md', {selection: [1, 3], dirty: true, conflict: true, text: '正文'})
-  assert.deepEqual(snapshot(), {path: '初稿.md', dirty: true, conflict: true, selection: [1, 3]})
-  assert.equal(hint('other'), '')
-  await poll('新稿.md', {dirty: false, conflict: false})
-  assert.deepEqual(snapshot(), {path: '新稿.md', dirty: false, conflict: false})
-  assert.doesNotMatch(hint(), /初稿|selection|正文/)
-
-  await poll('初稿.md', {owner: 'second'})
-  assert.equal(hint(), '', '两个可见窗格时不给快照')
-  await poll('初稿.md', {owner: 'second', visible: false})
-  assert.match(hint(), /新稿/)
-  await poll(null)
-  assert.equal(hint(), '')
-  for (const selection of [[1, 'x'], [-1, 3], [3, 1], [0, 1.5]]) {
-    await poll('初稿.md', {selection, dirty: false, conflict: false})
-    assert.equal(snapshot().selection, undefined, '非法选区不透传: ' + JSON.stringify(selection))
-  }
-  await poll('初稿.md', {selection: [0, 5], dirty: false, conflict: false})
-  assert.deepEqual(snapshot().selection, [0, 5])
-})
-
-test('系统上下文忽略超过 5 秒未上报的窗格，定时上报后恢复', async () => {
-  const {contexts, routes} = load()
-  const view = contexts[0], route = routes[0]
-  const poll = (extra = {}) => post(route, {sessionId: 's', action: 'poll', owner: 'main', current: '夜.md', visible: true, epoch: 1, dirty: false, conflict: false, ...extra})
-  const hint = () => view.text({session: {id: 's'}})
-  const realNow = Date.now
-  let now = 1_000_000
-  Date.now = () => now
-  try {
-    await poll({selection: [0, 2]})
-    assert.equal(JSON.parse(hint().slice(hint().indexOf('{'))).path, '夜.md')
-    now += 5001
-    assert.equal(hint(), '', '超时窗格不再作为系统上下文')
-    await poll({visible: false})
-    assert.equal(hint(), '')
-    await poll({selection: [0, 2]})
-    assert.deepEqual(JSON.parse(hint().slice(hint().indexOf('{'))).selection, [0, 2])
-  } finally {
-    Date.now = realNow
-  }
 })
 
 test('编辑器失败只在当轮阻止代码类兜底工具，另一会话和下一轮恢复', async () => {
@@ -263,6 +100,11 @@ test('编辑器失败只在当轮阻止代码类兜底工具，另一会话和�
   assert.equal(await check('cua_run_code'), 'deny', '宿主标记 isError 时即使文本看似成功也视为失败')
   event('turn/end', {})
   assert.equal(await check('cua_run_code'), 'allow')
+  event('tool/call', {name:'writing_editor',callId:'background-reveal'})
+  event('tool/result', {message:{toolCallId:'background-reveal',content:[{text:JSON.stringify({
+    success:false,displayFailed:true,displayOnly:true,saved:true
+  })}]}})
+  assert.equal(await check('edit'),'allow','已保存文稿仅缺少展示不阻止同轮原生改稿')
   event('tool/call', {name: 'writing_editor', callId: 'ok'})
   event('tool/result', {message: {toolCallId: 'ok', content: [{text: '{"success":true}'}]}})
   assert.equal(await check('cua_run_code'), 'allow')
@@ -275,250 +117,221 @@ test('编辑器失败只在当轮阻止代码类兜底工具，另一会话和�
   assert.equal(await check('cua_run_code'), 'allow')
 })
 
-test('写入调用排队期间禁止代码兜底，写入动作直接失败；新轮清除失败状态', async () => {
-  const {tools, hooks} = load()
-  const tool = tools[0]
-  const session = {id: 'a'}
-  const pre = hooks.get('tools/pre-execute')[0]
-  const check = async (name, target = session) => (await pre({name, agent: {session: target}}, async () => ({kind: 'allow'}))).kind
-  const pending = tool.execute({action: 'create', path: '新稿.md', text: '乙'}, {agent: {session}})
-  assert.equal(await check('cua_run_code'), 'deny')
-  assert.equal(await check('cua_run_code', {id: 'b'}), 'allow')
-  assert.equal(JSON.parse(await tool.execute({action: 'state'}, {agent: {session}})).success, false)
-  for (const handler of hooks.get('dispose') ?? []) handler()
-  assert.equal(await pending, '插件已关闭')
-  assert.equal(await check('cua_run_code'), 'allow')
+function setup(){
+  const {ctx,control}=fixture()
+  const table=new Map()
+  table.put=(k,v)=>table.set(k,structuredClone(v))
+  ctx.table=table
+  ctx.workspaceFiles.scopeOf=id=>['s','b'].includes(id)?{workspaceRoot:'/work'}:undefined
+  const host=load(ctx)
+  const session={id:'s'}
+  const run=async(action,args={},id=crypto.randomUUID(),signal)=>JSON.parse(await host.tools[0].execute({action,...args},{agent:{session},signal,callId:id}))
+  const rpc=(action,args={})=>host.service.request({sessionId:'s',action,owner:'one',id:crypto.randomUUID(),...args})
+  const disk=(path='a.md')=>control.files.get('/work/'+path)?.text
+  return {...host,control,session,run,rpc,disk,table}
+}
 
-  const event = (type, data) => hooks.get('session/event')[0](session, {type, data})
-  event('tool/call', {name: 'writing_editor', callId: '1'})
-  event('tool/result', {message: {toolCallId: '1', content: [{text: '{"success":false,"error":"失败"}'}]}})
-  assert.equal(await tool.execute({action: 'redo'}, {agent: {session}}), '上次操作失败，请停止并报告')
-  assert.equal(await tool.execute({action: 'create', path: 'x.md', text: '正文'}, {agent: {session}}), '上次操作失败，请停止并报告')
-  assert.equal(await tool.execute({action: 'undo'}, {agent: {session}}), '上次操作失败，请停止并报告')
-  for(const action of ['copy','open','close']) {
-    const response = tool.execute({action,path:'新.md'},{agent:{session}})
-    for(const dispose of hooks.get('dispose')??[])dispose()
-    assert.equal(await response,'上次操作失败，请停止并报告',action)
+test('无页面创建、查询、另存、重发与关闭不需要客户端接单',async()=>{
+  const {run,control,disk,rpc}=setup()
+  const args={path:'a.md',text:'底稿'}
+  const result=await run('create',args,'once')
+  assert.equal(result.success,true)
+  assert.equal(result.visible,false)
+  assert.equal(result.saved,true)
+  assert.match(result.displayNotice,/已保存.*未展示.*不要重试/)
+  assert.deepEqual(await run('create',args,'once'),result)
+  assert.equal(control.stats.writes.length,1)
+  assert.equal((await run('state')).selectionAvailable,false)
+  const {revision}=await rpc('snapshot')
+  await rpc('edit',{revision,text:'手稿'})
+  assert.equal((await run('state')).saved,false)
+  assert.equal((await run('copy',{path:'b.md'})).saved,true)
+  assert.equal(disk(),'底稿')
+  assert.equal(disk('b.md'),'手稿')
+  const hidden=await run('reveal',{paragraph:1})
+  assert.equal(hidden.success,false)
+  assert.equal(hidden.displayOnly,true)
+  assert.equal((await run('close')).visible,false)
+  assert.equal((await run('open',{path:'a.md'})).path,'a.md')
+  assert.equal((await run('nativeBegin')).success,false)
+})
+
+test('订阅先快照，切会话不影响 A，拒绝跨工作区、旧版本和重复编辑',async()=>{
+  const {service,run,rpc,contexts}=setup()
+  await run('create',{path:'a.md',text:'甲'})
+  const ac=new AbortController()
+  const it=service.watch({sessionId:'s',owner:'one'},ac.signal)
+  const {value:first}=await it.next()
+  assert.equal(first.state.text,'甲')
+  await rpc('view',{revision:first.revision,selection:[0,1],visible:true})
+  assert.match(contexts[0].text({session:{id:'s'}}),/selection/)
+  assert.equal((await run('state')).excerpt,'甲')
+  await service.execute('b',{action:'create',path:'b.md',text:'乙'})
+  const edit={revision:first.revision,id:'edit',text:'新甲'}
+  const r=await rpc('edit',edit)
+  assert.deepEqual(await rpc('edit',edit),r)
+  await assert.rejects(rpc('edit',{...edit,id:'other',owner:'two',text:'冲突'}),{code:'FS_STALE_VERSION'})
+  const {value:next}=await it.next()
+  assert.equal(next.state.text,'新甲')
+  assert.ok(next.seq>first.seq)
+  assert.equal((await service.load('b')).m.snapshot().text,'乙')
+  const done=it.next()
+  ac.abort()
+  assert.equal((await done).done,true)
+  assert.equal((await service.load('s')).views.size,0)
+  await assert.rejects(rpc('snapshot',{sessionId:'other'}))
+  await assert.rejects(rpc('nativeBegin'))
+  await service.dispose()
+})
+
+test('组词中断暂停受影响操作，恢复后提交，重启时核对未保存内容和磁盘冲突',async()=>{
+  const {ctx,table,run,rpc,control,disk,service}=setup()
+  await run('create',{path:'a.md',text:'原文'})
+  const {revision}=await rpc('snapshot')
+  await rpc('pending',{revision,value:true})
+  assert.equal((await run('state')).dirty,true)
+  await assert.rejects(service.execute('s',{action:'nativeBegin',path:'a.md'}),/输入尚未同步/)
+  await rpc('edit',{revision,text:'输入'})
+  await service.dispose()
+  const restart=new Manuscripts(ctx,table)
+  assert.equal((await restart.load('s')).m.snapshot().text,'输入')
+  assert.equal(disk(),'原文')
+  await restart.dispose()
+  control.put('/work/a.md','外部修改')
+  const conflict=new Manuscripts(ctx,table)
+  const m=(await conflict.load('s')).m
+  assert.equal(m.snapshot().nativeConflict,true)
+  assert.equal(await m.save(),false)
+  assert.equal(disk(),'外部修改')
+})
+
+test('提交前取消不落盘，拒绝切稿后的旧操作',async()=>{
+  const {run,rpc,disk,service}=setup()
+  const args={path:'a.md',text:'原文'}
+  assert.equal((await run('create',args,'cancel',AbortSignal.abort())).success,false)
+  assert.equal(disk(),undefined)
+  await run('create',args)
+  const {revision}=await rpc('snapshot')
+  const epoch=service.active.get('s').epoch
+  await run('create',{path:'b.md',text:'新稿'})
+  await assert.rejects(rpc('edit',{revision,text:'旧稿'}),{code:'FS_STALE_VERSION'})
+  assert.equal((await service.execute('s',{action:'nativeBegin',path:'a.md',epoch})).success,false)
+  assert.equal(disk('b.md'),'新稿')
+})
+
+for(const name of ['write','edit','apply_patch'])test(name+' 无页面拒绝过期版本，重读、整轮修改和撤销保留手改',async()=>{
+  const {session,run,rpc,disk,hooks,control}=setup()
+  const path='a.md',file='/work/a.md'
+  await run('create',{path,text:'原文'})
+  const invoke=(name,fn)=>hooks.get('tools/execute')[0]({agent:{session},name,arguments:{file_path:path,input:'*** Update File: a.md'},token:Symbol()},fn)
+  const execute=async(name,text)=>{
+    const exec={agent:{session},name,arguments:{file_path:path,input:'*** Update File: a.md'},token:Symbol()}
+    await hooks.get('tools/execute')[0](exec,async()=>{
+      const version=text?control.put(file,text):control.files.get(file).version
+      hooks.get('fs/observed')[0](file,{kind:'present',version},exec)
+      return {isError:false}
+    })
   }
-  event('turn/start', {})
-  const retry = tool.execute({action: 'create', path: 'x.md', text: '正文'}, {agent: {session}})
-  for (const handler of hooks.get('dispose') ?? []) handler()
-  assert.equal(await retry, '插件已关闭')
+  await assert.rejects(invoke(name,()=>assert.fail('missing observation')),/reread/)
+  await execute('read')
+  const {revision}=await rpc('snapshot')
+  await rpc('edit',{revision,text:'原文新增'})
+  await assert.rejects(invoke(name,()=>assert.fail('stale')),/reread/)
+  assert.equal(disk(),'原文新增')
+  await execute('read')
+  await execute(name,'改稿新增')
+  assert.equal(disk(),'改稿新增')
+  assert.equal((await run('undo')).success,true)
+  assert.equal(disk(),'原文新增')
+  assert.equal((await run('redo')).success,true)
+  assert.equal(disk(),'改稿新增')
 })
 
-test('poll/ack 的失败结果也会把当前轮标记为不可继续写入', async () => {
-  const {tools, routes, hooks} = load()
-  const tool = tools[0]
-  const session = {id: 's'}
-  const pending = tool.execute({action: 'state'}, {agent: {session}})
-  const {id} = (await post(routes[0], {sessionId: 's', action: 'poll', owner: 'main'})).body
-  await post(routes[0], {sessionId: 's', action: 'claim', id, owner: 'main'})
-  await post(routes[0], {sessionId: 's', action: 'ack', id, owner: 'main', result: {success: false, error: '目标过期'}})
-  assert.equal(JSON.parse(await pending).success, false)
-  hooks.get('session/event')[0](session, {type: 'tool/call', data: {name: 'writing_editor', callId: 'c1'}})
-  hooks.get('session/event')[0](session, {type: 'tool/result', data: {message: {toolCallId: 'c1', isError: false, content: [{text: '{"success":false,"error":"目标过期"}'}]}}})
-  assert.equal(await tool.execute({action: 'redo'}, {agent: {session}}), '上次操作失败，请停止并报告')
-  for (const handler of hooks.get('dispose') ?? []) handler()
-})
-
-test('路由对非法 JSON、未知动作给出错误 JSON，超大请求体返回 413', async () => {
-  const {routes} = load()
-  const route = routes[0]
-  let result = await post(route, '{bad json')
-  assert.equal(result.status, 200)
-  assert.match(result.body.error, /操作失败/)
-  result = await post(route, {sessionId: 's', action: 'unknown'})
-  assert.equal(result.status, 200)
-  assert.match(result.body.error, /操作失败/)
-  result = await post(route, {sessionId: 's', action: 'list'})
-  assert.equal(result.status, 200)
-  assert.match(result.body.error, /操作失败/)
-  result = await post(route, 'x'.repeat(6_500_001))
-  assert.equal(result.status, 413)
-  assert.equal(result.body, undefined)
-})
-
-test('last 只返回最近一次成功且已完成的 writing_editor 调用路径；失败、未完成与其他工具不算', async () => {
-  const call = (callId, path) => ({type: 'tool/call', data: {name: 'writing_editor', callId, arguments: {action: 'create', path}}})
-  const result = (callId, ok, isError = false) => ({type: 'tool/result', data: {message: {
-    toolCallId: callId, isError, content: [{text: ok ? '{"success":true}' : '{"success":false}'}],
-  }}})
-  const run = async events => {
-    const session = {id: 's', seq: events.length, readEvents: async () => events}
-    const {routes} = load({sessions: {get: id => id === 's' ? session : undefined}})
-    return (await post(routes[0], {sessionId: 's', action: 'last'})).body
+test('切换目标后拒绝旧轮的撤销、关闭和写入，后台创建仅在视图未关闭时恢复',async()=>{
+  const {service,run,rpc,disk}=setup()
+  await run('create',{path:'a.md',text:'原文'})
+  const first=service.watch({sessionId:'s',owner:'one'},new AbortController().signal)
+  const {value}=await first.next()
+  assert.equal(value.resume,true)
+  await first.return()
+  service.turn('s',true)
+  await rpc('create',{revision:value.revision,path:'b.md',text:'新稿'})
+  for(const action of ['undo','close','create']){
+    const r=await run(action,{path:'c.md',text:'旧请求'})
+    assert.equal(r.success,false)
   }
-  assert.deepEqual(await run([
-    call('c1', '雨巷.md'), result('c1', true),
-    call('c2', '失败.md'), result('c2', false),
-    call('c3', '报错.md'), result('c3', true, true),
-    call('c4', '未完成.md'),
-  ]), {path: '雨巷.md'})
-  assert.deepEqual(await run([call('c1', '失败.md'), result('c1', false)]), {})
-  assert.deepEqual(await run([call('c1', '未完成.md')]), {})
-  assert.deepEqual(await run([
-    call('c1', '雨巷.md'), result('c1', true),
-    call('c2', '夜景.md'), result('c2', true),
-  ]), {path: '夜景.md'})
-  assert.deepEqual(await run([
-    {type: 'tool/call', data: {name: 'read', callId: 'r', arguments: {file_path: '笔记.md'}}},
-    result('r', true),
-  ]), {})
-
-  const stored = [
-    {type: 'tool/call', data: {name: 'writing_editor', callId: 'p1', arguments: '{"action":"create","path":"旧会话.md"}'}},
-    result('p1', true),
-  ]
-  let closed = 0
-  const {routes} = load({
-    sessions: {get: () => undefined},
-    workspaceFiles: {scopeOf: async () => ({workspaceRoot: '/work'})},
-    get: name => name === 'sessionPersistence' ? {
-      open: async () => ({read: async () => ({events: stored}), close: async () => {closed++}}),
-    } : undefined,
-  })
-  assert.deepEqual((await post(routes[0], {sessionId: 'old', action: 'last'})).body, {path: '旧会话.md'})
-  assert.equal(closed, 1)
-
-  let opened = 0
-  const denied = load({
-    sessions: {get: () => undefined},
-    workspaceFiles: {scopeOf: async () => undefined},
-    get: name => name === 'sessionPersistence' ? {
-      open: async () => {opened++; return {read: async () => ({events: stored}), close: async () => {}}},
-    } : undefined,
-  })
-  assert.deepEqual((await post(denied.routes[0], {sessionId: 'denied', action: 'last'})).body, {})
-  assert.equal(opened, 0, '无当前会话工作区权限时不得打开持久会话记录')
+  assert.equal(disk('c.md'),undefined)
+  service.turn('s',false)
+  await run('close')
+  await run('create',{path:'c.md',text:'另写'})
+  const next=service.watch({sessionId:'s',owner:'two'},new AbortController().signal)
+  assert.equal((await next.next()).value.resume,false)
+  await next.return()
 })
 
-test('原生文件工具经 index 接管活动稿：绑定起止身份、核对编辑意图版本并原样返回结果', async () => {
-  const session = {id: 's'}
-  const {tools, routes, hooks} = load({
-    workspaceFiles: {scopeOf: async () => ({workspaceRoot: '/w'})},
-    fs: {
-      resolve: async path => ({targetKey: path}),
-      processPath: path => path,
-      stat: async () => ({version: 'before'}),
-    },
-  })
-  const tool = tools[0]
-  assert.ok(!tool.parameters.action.enum.includes('read') && !tool.parameters.action.enum.includes('find'))
-  const route = routes[0]
-  const send = (action, id, extra = {}) => post(route, {
-    sessionId: 's', action, id, owner: 'main', current: '稿.md', epoch: 4, result: {success: true, version: 'before'}, ...extra,
-  }).then(result => result.body)
+test('跨会话路径别名不能绕开未同步稿，也不影响无关文稿',async()=>{
+  const {run,rpc,service,hooks,session,disk}=setup()
+  await run('create',{path:'a.md',text:'原文'})
+  await service.execute('b',{action:'open',path:'./a.md'})
+  const {revision}=await rpc('snapshot',{sessionId:'b'})
+  await rpc('edit',{sessionId:'b',revision,text:'手改'})
+  const execute=path=>hooks.get('tools/execute')[0]({agent:{session},name:'read',arguments:{file_path:path}},async()=>({value:'ok'}))
+  await assert.rejects(execute('a.md'),/未同步/)
+  assert.equal((await execute('other.md')).value,'ok')
+  assert.equal(disk(),'原文')
+})
 
-  const exec = {agent: {session}, name: 'edit', arguments: {file_path: '稿.md'}, token: Symbol('exec')}
-  await send('poll')
-  const pending = hooks.get('tools/execute')[0](exec, async () => {
-    assert.deepEqual(await hooks.get('fs/edit-intent')[0]({targetKey: '稿.md'}, exec, async () => undefined), {version: 'before'})
-    assert.equal(await hooks.get('fs/edit-intent')[0]({targetKey: 'other'}, exec, async () => 'prior'), 'prior')
-    hooks.get('fs/observed')[0]({targetKey: '稿.md'}, {kind: 'present', version: 'after'}, exec)
-    return {isError: false, value: 123}
-  })
-  for (const action of ['nativeBegin', 'nativeEnd']) {
-    await new Promise(resolve => setImmediate(resolve))
-    const {id, args} = await send('poll')
-    assert.equal(args.action, action)
-    if (action === 'nativeEnd') assert.equal(args.version, 'after')
-    assert.ok(!(await send('claim', id, {owner: 'wrong'})).claimed)
-    assert.ok((await send('claim', id, {owner: 'main'})).claimed)
-    await send('ack', id, {owner: 'main'})
+test('等待在线组词完成，随后原生读取先保存新输入',async()=>{
+  const {run,service,rpc,disk}=setup()
+  await run('create',{path:'a.md',text:'原文'})
+  const it=service.watch({sessionId:'s',owner:'one'},new AbortController().signal)
+  const {value:{revision}}=await it.next()
+  await rpc('pending',{value:true,revision})
+  const job=service.execute('s',{action:'nativeBegin',id:'read',reading:true,path:'a.md'})
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(disk(),'原文')
+  await rpc('edit',{revision,text:'组词完成'})
+  assert.equal((await job).success,true)
+  assert.equal(disk(),'组词完成')
+  await service.execute('s',{action:'nativeEnd',id:'read'})
+  await it.return()
+})
+
+test('域存储失败时阻止新建，落盘后丢记录也不重放',async()=>{
+  const {run,table,disk,control}=setup()
+  const put=table.put
+  table.put=()=>{throw Error('storage unavailable')}
+  const args={path:'a.md',text:'原文'}
+  assert.equal((await run('create',args)).success,false)
+  assert.equal(disk(),undefined)
+  table.put=(k,v)=>{if(!v.pending)throw Error('lost receipt');put(k,v)}
+  const result=await run('create',args,'retry')
+  assert.equal(result.saved,true)
+  assert.equal(result.success,false)
+  assert.equal(disk(),'原文')
+  assert.deepEqual(await run('create',args,'retry'),result)
+  assert.equal(control.stats.writes.length,1)
+})
+
+test('接近 1 MiB 的手稿订阅释放后无后台轮询，恢复记录只在脏稿时保存正文',async t=>{
+  const {service,table,run,rpc,control}=setup()
+  const base='文'.repeat(349500)
+  const start=performance.now(),heap=process.memoryUsage().heapUsed
+  await run('create',{path:'a.md',text:base})
+  assert.equal(table.get('s').draft,undefined)
+  for(let i=0;i<8;i++){
+    const it=service.watch({sessionId:'s',owner:'one'},new AbortController().signal)
+    const {value:{revision}}=await it.next()
+    const {revision:rev}=await rpc('edit',{revision,text:base+i})
+    assert.equal(table.get('s').draft,base+i)
+    await rpc('save',{revision:rev})
+    assert.equal(table.get('s').draft,undefined)
+    await it.return()
   }
-  assert.equal((await pending).value, 123)
-})
-
-test('精确替换未命中可同轮继续，写入结果不明时阻止再次写入和代码兜底', async () => {
-  const session = {id: 's'}
-  const {tools, routes, hooks} = load({
-    workspaceFiles: {scopeOf: async () => ({workspaceRoot: '/w'})},
-    fs: {
-      resolve: async path => ({targetKey: path}),
-      processPath: path => path,
-      stat: async () => ({version: 'v1'}),
-    },
-  })
-  const tool = tools[0], route = routes[0], pre = hooks.get('tools/pre-execute')[0]
-  const check = async (name, target = session) =>
-    (await pre({name, agent: {session: target}}, async () => ({kind: 'allow'}))).kind
-  const send = (action, id, extra = {}) => post(route, {
-    sessionId: 's', action, id, owner: 'main', current: '稿.md', epoch: 1, visible: true, ...extra,
-  }).then(result => result.body)
-  const nextJob = async action => {
-    await new Promise(resolve => setImmediate(resolve))
-    const {id, args} = await send('poll')
-    assert.equal(args.action, action)
-    assert.equal((await send('claim', id)).claimed, true)
-    return id
-  }
-  await send('poll')
-  const exec = {agent: {session}, name: 'edit', arguments: {file_path: '稿.md'}, token: Symbol('native-fail')}
-  const run = hooks.get('tools/execute')[0]
-  const stale = assert.rejects(run(exec, async () => ({isError: true,
-    error: {info: {code: 'FS_EDIT_NOT_FOUND'}}})), /未写入.*reread/)
-  await send('ack', await nextJob('nativeBegin'), {result: {success: true, version: 'v1'}})
-  await send('ack', await nextJob('nativeEnd'), {result: {success: true}})
-  await stale
-  assert.equal(await check('edit'), 'allow')
-  const pending = run(exec, async () => ({isError: true, error: {info: {code: 'FS_IO_ERROR'}}}))
-  const beginId = await nextJob('nativeBegin')
-  await send('ack', beginId, {result: {success: true, version: 'v1'}})
-  const endId = await nextJob('nativeEnd')
-  await send('ack', endId, {result: {success: true}})
-  assert.equal((await pending).error.info.code, 'FS_IO_ERROR')
-  assert.equal(await check('edit'), 'deny')
-  assert.equal(await check('pwsh'), 'deny')
-  assert.equal(await check('cua_run_code'), 'deny')
-  assert.equal(await check('cua_run_code', {id: 'other'}), 'allow')
-  assert.equal(await tool.execute({action: 'create', path: '新稿.md', text: '乙'}, {agent: {session}}), '上次操作失败，请停止并报告')
-  hooks.get('session/event')[0](session, {type: 'turn/start', data: {}})
-  assert.equal(await check('cua_run_code'), 'allow')
-  for (const handler of hooks.get('dispose') ?? []) handler()
-})
-
-test('多窗口操作只由可见稿接单，多个可见稿须澄清',async t=>{
-  const {tools,routes,hooks}=load()
-  t.after(()=>{for(const dispose of hooks.get('dispose')??[])dispose()})
-  const poll=(owner,visible)=>post(routes[0],{action:'poll',sessionId:'s',owner,current:owner+'.md',visible,epoch:3}).then(r=>r.body)
-  await poll('a',true)
-  await poll('b',false)
-  const execute=()=>tools[0].execute({action:'state'},{agent:{session:{id:'s'}}})
-  const result=execute()
-  assert.equal((await poll('b',false)).id,undefined)
-  const {id}=await poll('a',true)
-  assert.ok(id)
-  for(const action of ['claim','ack'])await post(routes[0],{action,sessionId:'s',owner:'a',id,current:'a.md',visible:true,epoch:3,result:{success:true}})
-  assert.ok(JSON.parse(await result).success)
-  await poll('b',true)
-  assert.equal(JSON.parse(execute()).success,false)
-})
-
-test('已保存但展示失败只允许重开该文件，不能借机切稿保存',async()=>{
-  const {hooks,tools}=load(),session={id:'s'}
-  const event=(type,data)=>hooks.get('session/event')[0](session,{type,data})
-  event('tool/call',{name:'writing_editor',callId:'1'})
-  event('tool/result',{message:{toolCallId:'1',content:[{text:JSON.stringify({success:false,path:'a.md',saved:true,displayFailed:true})}]}})
-  const run=path=>tools[0].execute({action:'open',path},{agent:{session}})
-  assert.equal(run('other.md'),'上次操作失败，请停止并报告')
-  const retry=run('a.md')
-  for(const dispose of hooks.get('dispose')??[])dispose()
-  assert.equal(await retry,'插件已关闭')
-})
-
-test('W-C 文件接口明确区分提交时版本冲突与普通保存错误',async()=>{
-  const fs={
-    resolve:async path=>path,
-    contains:()=>true,processPath:path=>path,
-    writeText:async(path,text,intent)=>{
-      if(intent.version==='v1')throw Object.assign(Error('stale'),{code:'FS_STALE_VERSION'})
-      throw Error('disk full')
-    }
-  }
-  const {routes}=load({workspaceFiles:{scopeOf:async()=>({workspaceRoot:'/demo'})},fs})
-  const save=version=>post(routes[0],{action:'save',sessionId:'s',path:'a.md',text:'新稿',version}).then(r=>r.body)
-  const conflict=await save('v1')
-  assert.equal(conflict.code,'FS_STALE_VERSION')
-  assert.match(conflict.error,/版本/)
-  assert.notEqual((await save('v2')).code,'FS_STALE_VERSION')
+  assert.equal((await service.load('s')).views.size,0)
+  const reads=control.stats.readBytes
+  await new Promise(resolve=>setTimeout(resolve,950))
+  assert.equal(control.stats.readBytes,reads)
+  t.diagnostic(JSON.stringify({elapsedMs:performance.now()-start-950,writes:control.stats.writes.length,
+    bytes:control.stats.writes.reduce((n,w)=>n+Buffer.byteLength(w.text),0),heapDelta:process.memoryUsage().heapUsed-heap}))
 })

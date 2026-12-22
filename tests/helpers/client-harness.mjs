@@ -49,7 +49,7 @@ export function createWorkspace(options = {}) {
     drafts() {
       const drafts = []
       for (const [key, raw] of storage) {
-        if (!key.startsWith('dsh-writing-stash:')) continue
+        if (!key.startsWith('dsh-writing:v2:draft:')) continue
         try { drafts.push({key, raw, ...JSON.parse(raw)}) } catch { drafts.push({key, raw}) }
       }
       return drafts
@@ -113,12 +113,7 @@ export function createWorkspace(options = {}) {
     return makeEditor(sessionId, {
       crypto, AbortSignal, setTimeout, clearTimeout, localStorage, sessionStorage,
       requestAnimationFrame: callback => setTimeout(callback, 0),
-      async fetch(url, request) {
-        let data
-        try { data = JSON.parse(request.body) } catch { return {ok: false, status: 400, json: async () => ({})} }
-        const result = JSON.parse(JSON.stringify(await handle(sessionId, data)))
-        return {ok: true, status: 200, json: async () => result}
-      },
+      request:data=>handle(sessionId,data),
     })
   }
 

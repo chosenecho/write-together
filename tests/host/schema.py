@@ -67,14 +67,14 @@ def actions(seq):
 
 
 def validate_step(step):
-    keys(step,'say script reply before_send after_read do expect case during_claim','expect')
+    keys(step,'say script reply before_send after_read do expect case before_tools','expect')
     if ('say' in step) == ('do' in step) or ('say' in step) != ('script' in step):
         raise ValueError('expected do or say with script')
     for k in ('do','before_send','after_read'):
         if k in step:
             actions(step[k])
-    if 'during_claim' in step:
-        keys(step['during_claim'],'path text disk','path text disk')
+    if 'before_tools' in step:
+        keys(step['before_tools'],'path text disk','path text disk')
     want = step['expect']
     if 'saves' in want and want['saves'] != []:
         strings(want['saves'])

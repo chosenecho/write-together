@@ -1,7 +1,8 @@
+import {connect,replica} from './replica.mjs'
 import {createEditor,mapSelection} from './editor.mjs'
 import * as WritingMarkdown from './markdown/editor.mjs'
 
-export function createClient(require, makeEditor=createEditor, window=globalThis.window) {
+export function createClient(require, makeEditor=createEditor, window=globalThis.window,remote) {
   const {createElement:h,useLayoutEffect,useEffect,useRef,useState,useSyncExternalStore}=require('react')
   // Older loaders and React-only test hosts expose no UI module.
   let ui
@@ -13,9 +14,10 @@ export function createClient(require, makeEditor=createEditor, window=globalThis
   // Menu has no label prop. Its portaled list mounts after positioning.
   function labelMenu(node){node?.closest('[role="menu"]')?.setAttribute('aria-label',menuLabel)}
   const menuItems=Menu&&actions.map(action=>({...action,label:h('span',{ref:labelMenu},action.label)}))
+  let ready
   const editors=new Map()
   function editor(sessionId) {
-    if(!editors.has(sessionId)) editors.set(sessionId,makeEditor(sessionId))
+    if(!editors.has(sessionId)) editors.set(sessionId,remote?replica(sessionId,ready,window):makeEditor(sessionId))
     return editors.get(sessionId)
   }
   const icon=({size=22,className})=>h('svg',{width:size,height:size,viewBox:'0 0 24 24',fill:'none',stroke:'currentColor',strokeWidth:1.7,strokeLinecap:'round',strokeLinejoin:'round',className,'aria-hidden':true},h('path',{d:'M12 19h7 M16.5 3.5l4 4L9 19l-5 1 1-5z M14.5 5.5l4 4'}))
@@ -267,7 +269,7 @@ export function createClient(require, makeEditor=createEditor, window=globalThis
       ro.observe(area.current)
       return ()=>ro.disconnect()
     },[documentKey,s.mark,s.selected])
-    useEffect(()=>{void m.restore();return ()=>{void m.save()}},[m])
+    useEffect(()=>{void m.restore();return ()=>{if(!m.snapshot().review)void m.save()}},[m])
     const paper={width:'100%',boxSizing:'border-box',border:0,padding:'8px 4px',margin:0,fontFamily:'inherit',
       fontSize:16,lineHeight:'30px',letterSpacing:'normal',whiteSpace:'pre-wrap',overflowWrap:'anywhere',tabSize:4}
     const r=s.mark
@@ -370,7 +372,8 @@ export function createClient(require, makeEditor=createEditor, window=globalThis
         h('span',{id:s.path?'kw-error-'+sessionId:undefined,role:s.error&&s.path?'alert':'status',style:s.error?{color:'var(--dsw-alias-state-error-primary)'}:undefined},!s.path&&s.error?'':s.status,s.quoteError?' · '+s.quoteError:'',s.historyNotice&&!s.error?' · '+s.historyNotice:'',s.stashUnavailable?' · 本地暂存不可用':''),
         s.path&&h('span',null,Array.from(s.text.replace(/\s/g,'')).length+' 字')))
   }
-  return {inject:['slots','sidebarRightTabs','sidebarRight'],apply(ctx) {
+  return {inject:['slots','sidebarRightTabs','sidebarRight','remote'],apply(ctx) {
+    if(remote)ready=connect(ctx,remote)
     const key='dsh-writing',kind='writing'
     const show=sid=>ctx.sidebarRight.openTabIn(sid,kind)
 
@@ -392,50 +395,17 @@ export function createClient(require, makeEditor=createEditor, window=globalThis
       return h('span',{title:path},path.split(/[\\/]/).pop()||'写作')
     })
     function Entry({sessionId,useSessionStatus}) {
-      useEffect(()=>{
-        const m=editor(sessionId)
-        void m.restore().then(ok=>{if(ok) show(sessionId)})
-      },[sessionId])
       const running=useSessionStatus(status=>status.get(sessionId)?.running)
-      const turnEpoch=useRef(null)
-      useEffect(()=>{
-        turnEpoch.current=running?editor(sessionId).epoch():null
-        if(!running) void editors.get(sessionId)?.refresh()
-      },[sessionId,running])
-      // A resumed session can have a live tool call before status catches up.
       useEffect(()=>{
         const m=editor(sessionId)
-        let stopped=false,timer
-        async function poll() {
-          try {
-            const expected=turnEpoch.current??m.epoch()
-            const {id,args}=await m.call('poll')
-            if(id && !stopped && (await m.call('claim',{id})).claimed) {
-              const result=stopped?{success:false,error:'当前会话已切换'}:await m.run(args,()=>{
-                if(stopped)throw Error('当前会话已切换')
-                return show(sessionId)
-              },expected,async()=>{
-                if(stopped)throw Error('当前会话已切换')
-                for(const tab of ctx.sidebarRight.tabsIn(sessionId).filter(t=>t.kind===kind)) {
-                  if(stopped)throw Error('当前会话已切换')
-                  await ctx.sidebarRight.closeIn(sessionId,tab.id)
-                }
-                if(ctx.sidebarRight.tabsIn(sessionId).some(t=>t.kind===kind))throw Error('写作视图尚未关闭')
-              })
-              // Only advance for a switch made by this acknowledged operation.
-              if((result.closed || ['create','copy','open'].includes(args.action) && result.path===args.path) && (result.success || result.displayFailed && result.saved) && turnEpoch.current===expected && m.epoch()===expected+1)
-                turnEpoch.current=m.epoch()
-              try {await m.call('ack',{id,result})}
-              catch(e){m.set({status:'未能确认操作结果，请核对当前文稿',error:true});throw e}
-            }
-          } catch(e) {console.warn('[dsh-writing] 编辑器通信失败',e.name)} finally {
-            const {busy,nativeInput}=m.snapshot()
-            if(!stopped)timer=setTimeout(poll,busy&&!nativeInput?100:850)
-          }
-        }
-        timer=setTimeout(poll,500)
-        return ()=>{stopped=true;clearTimeout(timer)}
+        return m.watch?.(()=>show(sessionId),async()=>{
+          for(const tab of ctx.sidebarRight.tabsIn(sessionId).filter(t=>t.kind===kind))
+            await ctx.sidebarRight.closeIn(sessionId,tab.id)
+        },()=>{
+          if(!ctx.sidebarRight.tabsIn(sessionId).some(t=>t.kind===kind))return show(sessionId)
+        })
       },[sessionId])
+      useEffect(()=>{if(!running)void editor(sessionId).refresh()},[sessionId,running])
       return null
     }
     slot('conversation.session.header.actions',{id:key},Entry)

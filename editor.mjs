@@ -1,6 +1,6 @@
 // Keep unchanged lines between edits out of both the AI and keyboard histories.
 // Offsets refer to the original text, as in CodeMirror changes.
-export function changedRanges(old,text) {
+export function changedRanges(old,text,limit=Infinity) {
   if(old===text)return []
   function trim(a,b,offset) {
     let start=0,i=a.length,j=b.length
@@ -60,6 +60,9 @@ export function changedRanges(old,text) {
   let offset=span.from
   for(let i=0;i<before.length;i++) {
     if(before[i]!==after[i])ranges.push(...split(trim(before[i],after[i],offset)))
+    // Extremely fragmented rewrites use one verified span. A later overlapping
+    // manual edit invalidates the step instead of risking a partial undo.
+    if(ranges.length>limit)return [span]
     offset+=before[i].length+1
   }
   return ranges
@@ -103,23 +106,24 @@ export function mapSelection(old,text,start,end) {
 }
 
 export function createEditor(sessionId, env=globalThis) {
-  const {crypto,fetch,AbortSignal,setTimeout,clearTimeout}=env
+  const {crypto,setTimeout,clearTimeout}=env
   const listeners=new Set()
   let state={path:'',text:'',status:'',dirty:false,workspaceId:'',historyGeneration:0}, timer, saving, stashTimer
-  const stashKey=(workspace,path)=>'dsh-writing-stash:'+encodeURIComponent(workspace)+':'+encodeURIComponent(path)
+  const stashKey=(workspace,path)=>'dsh-writing:v2:draft:'+encodeURIComponent(workspace)+':'+encodeURIComponent(path)
   // Each live editor owns one key per file, including duplicated tabs.
   const owner=crypto.randomUUID()
   // sessionStorage survives reloads but is independent across browser windows.
   // Keep a separate writer UUID even for duplicated tabs.
   let windowId=owner
   try {
-    const key='dsh-writing-window'
+    const key='dsh-writing:v2:window'
     windowId=env.sessionStorage.getItem(key)||owner
     env.sessionStorage.setItem(key,windowId)
   } catch { /* storage failures are reported by flushStash */ }
-  let activeDraft
+  let activeDraft, mirroredDraft=false
   function readStashes(workspace,path){
-    const base=stashKey(workspace,path), keys=[base], drafts=[]
+    if(env.host)return []
+    const base=stashKey(workspace,path), keys=[], drafts=[]
     try {
       for(let i=0;i<env.localStorage.length;i++) {
         const key=env.localStorage.key(i)
@@ -130,7 +134,7 @@ export function createEditor(sessionId, env=globalThis) {
         if(raw===null)continue
         try {
           const draft=JSON.parse(raw)
-          if(typeof draft?.text!=='string'||typeof draft.version!=='string')throw Error('invalid draft')
+          if(draft?.schema!==2||typeof draft.windowId!=='string'||typeof draft.sessionId!=='string'||typeof draft.text!=='string'||typeof draft.version!=='string')throw Error('invalid draft')
           drafts.push({...draft,key,raw})
         } catch {set({stashUnavailable:true})}
       }
@@ -145,12 +149,13 @@ export function createEditor(sessionId, env=globalThis) {
     } catch {set({stashUnavailable:true});return false}
   }
   function flushStash(){
+    if(env.host || mirroredDraft)return
     clearTimeout(stashTimer)
     const {dirty,path,workspaceId,version,text}=state
     if(!dirty || !workspaceId || !version)return
     try {
       const key=stashKey(workspaceId,state.filePath||path)+':'+owner
-      const raw=JSON.stringify({sessionId,windowId,version,text,updatedAt:Date.now()})
+      const raw=JSON.stringify({schema:2,sessionId,windowId,version,text,updatedAt:Date.now()})
       env.localStorage.setItem(key,raw)
       const previous=activeDraft
       activeDraft={key,raw}
@@ -168,6 +173,7 @@ export function createEditor(sessionId, env=globalThis) {
     if(change.status==='未保存' && state.saveError)change={...change,status:state.saveError,error:true}
     if(Object.hasOwn(change,'status')&&!Object.hasOwn(change,'error'))change.error=false
     state={...state,...change}
+    if(!state.dirty)mirroredDraft=false
     listeners.forEach(fn=>fn())
     if('text' in change || !state.dirty){
       clearTimeout(stashTimer)
@@ -175,16 +181,10 @@ export function createEditor(sessionId, env=globalThis) {
     }
   }
   async function call(action,data={}) {
-    const response=await fetch('/ka-writing',{method:'POST',headers:{'Content-Type':'application/json','X-KA-Writing':'1'},
-      body:JSON.stringify({sessionId,action,owner,current:state.path,epoch,...data,
-        ...(['poll','claim','ack'].includes(action) && {visible:!!view?.visible(),dirty:!!state.dirty,
-          conflict:!!state.nativeConflict,selection:state.selected?[state.selected.start,state.selected.end]:undefined})}),
-      signal:AbortSignal.timeout(10000)}).catch(e=>{
-        if(e.name==='TypeError'||e.name==='TimeoutError')throw Error('连接失败，请检查文稿保存状态')
-        throw e
-      })
-    if(!response.ok) throw Error('连接失败，请重试')
-    const result=await response.json()
+    const result=await env.request({sessionId,action,owner,current:state.path,epoch,...data}).catch(e=>{
+      if(e.name==='TypeError'||e.name==='TimeoutError')throw Error('连接失败，请检查文稿保存状态')
+      throw e
+    })
     if(result.error) throw Object.assign(Error(result.error),{code:result.code})
     return result
   }
@@ -235,7 +235,7 @@ export function createEditor(sessionId, env=globalThis) {
     history.length=cursor
     if(turnId===blockedTurn)return
     if(history.at(-1)?.turnId!==turnId)history.push({turnId,writes:[]})
-    const edits=changedRanges(old,text).map(({from,to,insert})=>({start:from,before:old.slice(from,to),after:insert}))
+    const edits=changedRanges(old,text,2048).map(({from,to,insert})=>({start:from,before:old.slice(from,to),after:insert}))
     history.at(-1).writes.push(edits)
     if(history.length>20)history.shift()
     cursor=history.length
@@ -302,6 +302,7 @@ export function createEditor(sessionId, env=globalThis) {
   }
   function manual(text) {
     if(text===state.text) return
+    mirroredDraft=false
     // Keep only operations whose location survives a non-overlapping manual change.
     const old=state.text
     let a=0,b=old.length,c=text.length
@@ -351,9 +352,9 @@ export function createEditor(sessionId, env=globalThis) {
       targets.set(mark.target,mark)
       focus=mark
     }
-    set({text,mark,historyNotice,selected:false,dirty:true,status:'未保存',canUndo:cursor>0,canRedo:cursor<history.length})
+    set({text,review:false,mark,historyNotice,selected:false,dirty:true,status:'未保存',canUndo:cursor>0,canRedo:cursor<history.length})
     clearTimeout(timer)
-    if(!state.nativeConflict)timer=setTimeout(save,600)
+    if(!env.host && !state.nativeConflict)timer=setTimeout(save,600)
   }
   async function applyHistory(action) {
     const undo=action==='undo'
@@ -391,10 +392,10 @@ export function createEditor(sessionId, env=globalThis) {
     // execution of copy until completion only the destination may be written.
     clearTimeout(timer)
     flushStash()
-    set({busy:true,copying:action==='copy',status:'正在打开…'})
+    set({busy:true,opening:true,copying:action==='copy',status:'正在打开…'})
     try {
       const source=action==='copy'?state.bom+state.text.replace(/\n/g,state.eol):initial
-      const result=await call(action==='read'?'read':'create',{path,text:source})
+      const result=await call(action==='read'?'read':'create',{path,text:source,opening:action})
       if(receipt && action!=='read')Object.assign(receipt,{path,file_path:result.filePath??path,saved:true})
       if(openingEpoch!==epoch)throw Error('文稿已关闭或切换，未重新展示。请核对已写入文件。')
       if(!manualIntent)epoch++
@@ -403,9 +404,7 @@ export function createEditor(sessionId, env=globalThis) {
       if(action==='copy')clearStash(activeDraft)
       activeDraft=null
       const drafts=action==='read'?readStashes(result.workspaceId,state.filePath):[]
-      // Earlier versions stored the path as entered, often workspace-relative.
-      if(action==='read' && path!==state.filePath)drafts.push(...readStashes(result.workspaceId,path))
-      try { env.sessionStorage.setItem('writing:'+sessionId,path) } catch {}
+      try { env.sessionStorage.setItem('dsh-writing:v2:path:'+sessionId,path) } catch {}
       invalidate()
       set({path,...recovery([]),workspaceId:result.workspaceId,source:false,text:raw.replace(/^\uFEFF/,'').replace(/\r\n?/g,'\n'),bom:raw.startsWith('\uFEFF')?'\uFEFF':'',
         eol:raw.includes('\r\n')?'\r\n':'\n',version:result.version,dirty:false,status:'已保存',error:false,canUndo:false,canRedo:false,mark:null,selected:false})
@@ -413,7 +412,7 @@ export function createEditor(sessionId, env=globalThis) {
       const stash=candidates[0]
       if(candidates.length===1 && stash.sessionId===sessionId && stash.version===result.version) {
         activeDraft=stash.windowId===windowId?stash:null
-        set({text:stash.text,dirty:true,status:'已恢复草稿，尚未保存',mark:null})
+        set({text:stash.text,dirty:true,review:true,status:'已恢复草稿，尚未保存',mark:null})
       } else if(stash) {
         set({...recovery(candidates),status:'发现本地暂存，已保留正式文件'})
       }
@@ -422,8 +421,8 @@ export function createEditor(sessionId, env=globalThis) {
       set({status:state.saveError?state.saveError+' · '+e.message:e.message,error:true})
       return false
     } finally {
-      set({busy:false,copying:false})
-      if(action==='copy' && state.dirty && openingEpoch===epoch && !state.nativeConflict && !state.saveError)
+      set({busy:false,opening:false,copying:false})
+      if(!env.host && action==='copy' && state.dirty && openingEpoch===epoch && !state.nativeConflict && !state.saveError)
         timer=setTimeout(save,600)
     }
   }
@@ -467,8 +466,9 @@ export function createEditor(sessionId, env=globalThis) {
       return clearStash(stash)
     }
     invalidate()
+    mirroredDraft=false
     activeDraft=stash
-    set({text:stash.text,dirty:true,status:'已恢复本地暂存，保存后将覆盖现有文件',...recovery(drafts.filter(d=>d!==stash)),mark:null,selected:false,canUndo:false,canRedo:false})
+    set({text:stash.text,dirty:true,review:true,status:'已恢复本地暂存，保存后将覆盖现有文件',...recovery(drafts.filter(d=>d!==stash)),mark:null,selected:false,canUndo:false,canRedo:false})
     flushStash()
     return true
   }
@@ -536,7 +536,7 @@ export function createEditor(sessionId, env=globalThis) {
           if(!saved)throw Error(state.status||'未能保存')
           if(native || state.busy || path!==state.path)throw Error('文稿已有文件操作或已切换')
         } while(state.dirty || state.composing)
-        native={id:args.id,turnId:args.turnId??args.id,text:state.text,path:state.path,epoch,reading:args.reading}
+        native={id:args.id,turnId:args.turnId??args.id,text:state.text,path:state.path,epoch,reading:args.reading || args.foreign}
         native.timeout=setTimeout(()=>{
           native=null
           set({busy:false,nativeInput:false,nativeConflict:true,error:true,status:'文件操作未确认，请核对磁盘和本地手稿'})
@@ -596,7 +596,7 @@ export function createEditor(sessionId, env=globalThis) {
           throw e
         } finally {
           native=null;set({busy:false,nativeInput:false})
-          if(state.dirty && !state.nativeConflict){clearTimeout(timer);timer=setTimeout(save,600)}
+          if(!env.host && state.dirty && !state.nativeConflict){clearTimeout(timer);timer=setTimeout(save,600)}
         }
       }
       check()
@@ -608,7 +608,7 @@ export function createEditor(sessionId, env=globalThis) {
         check()
         if(!hide)throw Error('当前宿主无法关闭写作视图')
         await hide()
-        try {env.sessionStorage.setItem('writing-hidden:'+sessionId,'1')} catch {}
+        try {env.sessionStorage.setItem('dsh-writing:v2:hidden:'+sessionId,'1')} catch {}
         set({status:'已保存'})
         return {...result(),success:true,closed:true}
       }
@@ -635,7 +635,7 @@ export function createEditor(sessionId, env=globalThis) {
       check()
       if(show) {
         displaying=true
-        try {env.sessionStorage.removeItem('writing-hidden:'+sessionId)} catch {}
+        try {env.sessionStorage.removeItem('dsh-writing:v2:hidden:'+sessionId)} catch {}
         await show()
         for(let i=0;i<100;i++) {
           check()
@@ -672,7 +672,7 @@ export function createEditor(sessionId, env=globalThis) {
   async function restore() {
     if(state.path || state.busy) return
     let path
-    try {if(env.sessionStorage.getItem('writing-hidden:'+sessionId))return;path=env.sessionStorage.getItem('writing:'+sessionId)} catch {}
+    try {if(env.sessionStorage.getItem('dsh-writing:v2:hidden:'+sessionId))return;path=env.sessionStorage.getItem('dsh-writing:v2:path:'+sessionId)} catch {}
     if(!path) {
       try {path=(await call('last')).path}
       catch {if(!state.path&&!state.busy)set({status:'未能读取上次文稿，请手动打开',error:true});return false}
@@ -692,7 +692,7 @@ export function createEditor(sessionId, env=globalThis) {
     else await save()
     if(epoch!==closing || state.path!==path) return
     if(composing || state.dirty || state.nativeConflict || state.composing) {
-      try {env.sessionStorage.removeItem('writing-hidden:'+sessionId)} catch {}
+      try {env.sessionStorage.removeItem('dsh-writing:v2:hidden:'+sessionId)} catch {}
       if(composing) set({status:'输入法尚未完成，请核对正文后再关闭',error:true})
       if(reopen) {
         try {await reopen()}
@@ -700,14 +700,50 @@ export function createEditor(sessionId, env=globalThis) {
       }
       return
     }
-    try {env.sessionStorage.setItem('writing-hidden:'+sessionId,'1')} catch {}
+    try {env.sessionStorage.setItem('dsh-writing:v2:hidden:'+sessionId,'1')} catch {}
   }
   function bind(v) {
     // An unmounted input may never receive compositionend. The replacement starts idle.
     if(v && !view && state.composing) set({composing:false})
     view=v
   }
-  return {restore,refresh,recoverStash,discardStash,flushStash,close,call,run,quote,open,save,
+  // Apply authoritative snapshots without consuming another window's local input.
+  function receive(next,switching=false) {
+    if(switching){
+      if(state.dirty && state.text===next.text && !next.dirty)clearStash(activeDraft)
+      else flushStash()
+      activeDraft=null
+      // A Host draft already has a recovery record. Opening it in another
+      // window must not create a second, independently recoverable input.
+      mirroredDraft=!!next.dirty
+      invalidate()
+      epoch++
+      clearTimeout(timer)
+      let drafts=next.path?readStashes(next.workspaceId,next.filePath||next.path):[]
+      drafts=drafts.filter((d,i)=>d.text!==next.text && drafts.findIndex(x=>x.text===d.text && x.version===d.version && x.sessionId===d.sessionId)===i)
+      const d=drafts[0]
+      if(!next.dirty && drafts.length===1 && d.sessionId===sessionId && d.version===next.version){
+        activeDraft=d.windowId===windowId?d:null
+        next={...next,text:d.text,dirty:true,review:true,status:'已恢复草稿，尚未保存'}
+        drafts=[]
+      }
+      set({nativeConflict:false,saveError:null,...next,...recovery(drafts),selected:false,mark:null,source:false})
+    }else{
+      if(next.dirty && (!state.dirty || state.text!==next.text))mirroredDraft=true
+      if(state.text!==next.text)view?.beforeSync?.(next.text)
+      const selected=state.selected && mapSelection(state.text,next.text,state.selected.start,state.selected.end)
+      set({...next,selected:selected||false})
+    }
+    if(!state.dirty){clearStash(activeDraft);activeDraft=null}
+  }
+  const archive=env.host?{
+    historyState:()=>({history,cursor,blockedTurn}),
+    restoreHistory(data){
+      ;({history,cursor,blockedTurn}=data)
+      set({canUndo:cursor>0,canRedo:cursor<history.length})
+    }
+  }:{}
+  return {...archive,receive,reveal:()=>!!view?.visible() && view.reveal(state),visible:()=>!!view?.visible(),restore,refresh,recoverStash,discardStash,flushStash,close,call,run,quote,open,save,
     manual,select,set,bind,epoch:()=>epoch,
     history:action=>run({action}),
     snapshot:()=>state,subscribe:fn=>{listeners.add(fn);return ()=>listeners.delete(fn)}}

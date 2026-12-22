@@ -1,7 +1,7 @@
 {
   "icon": "./icons/icon.png",
   "name": "dsh-writing",
-  "version": "0.3.12",
+  "version": "0.4.0",
   "description": "A standalone writing editor plugin for DeepSeek Harness",
   "repository": "github:ChosenEcho/write-together",
   "homepage": "https://github.com/ChosenEcho/write-together",
@@ -9,7 +9,8 @@
   "exports": {
     ".": "./index.mjs",
     "./client": "./bundle.js",
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./typert": "./wire.mjs"
   },
   "files": [
     "icons/icon.png",
@@ -27,7 +28,11 @@
     "markdown/package-lock.json",
     "README.md",
     "LICENSE",
-    "THIRD-PARTY-NOTICES.md"
+    "THIRD-PARTY-NOTICES.md",
+    "wire.mjs",
+    "service.mjs",
+    "replica.mjs",
+    "tools.mjs"
   ],
   "dsh": {
     "client": {
@@ -35,7 +40,8 @@
       "immediately": true,
       "inject": [
         "@deepseek-ai/dsh-client-ui-sidebar-right",
-        "@deepseek-ai/dsh-client-ui-conversation"
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-api-remote-access"
       ]
     },
     "bundle": {
@@ -49,12 +55,17 @@
     "test:host": "python -B tests/host/run.py"
   },
   "peerDependencies": {
-    "@deepseek-ai/dsh-tools": "^0.3.0-rc.2"
+    "@deepseek-ai/dsh-home-paths": "^0.3.0-rc.4",
+    "@deepseek-ai/dsh-tools": "^0.3.0-rc.4",
+    "@deepseek-ai/dsh-typert-protocol": "^0.3.0-rc.4",
+    "@deepseek-ai/dsh-storage-domain": "^0.3.0-rc.4",
+    "@deepseek-ai/cordis": "~4.2.1",
+    "zod": "^4.6.6"
   },
   "license": "MIT",
   "engines": {
     "node": ">=24",
-    "dsh": ">=0.3.0-rc.3"
+    "dsh": ">=0.3.0-rc.4"
   },
   "devDependencies": {
     "@deepseek-ai/dsh-tools": "^0.3.0-rc.2"

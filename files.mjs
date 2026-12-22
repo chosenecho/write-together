@@ -18,7 +18,7 @@ async function listDrafts(fs, root) {
   return {paths}
 }
 
-export async function document(ctx, {sessionId, action, path, text, version}) {
+export async function document(ctx, {sessionId, action, path, text, version, signal}) {
   const scope = await ctx.workspaceFiles.scopeOf(sessionId)
   if (!scope) throw Error('scope')
   if (action === 'list') return listDrafts(ctx.fs,await ctx.fs.resolve(scope.workspaceRoot))
@@ -53,6 +53,7 @@ export async function document(ctx, {sessionId, action, path, text, version}) {
   const session=policyService ? ctx.sessions.get(sessionId) : undefined
   if(policyService && !session) throw Error('session')
   const policy=policyService?.resolve({session})
-  const saved = await fs.writeText(file,text,intent,undefined,policy)
+  signal?.throwIfAborted()
+  const saved = await fs.writeText(file,text,intent,signal,policy)
   return {version:saved.version,workspaceId:scope.workspaceRoot,filePath:fs.processPath(file)}
 }

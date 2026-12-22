@@ -22,7 +22,7 @@ test('package.json 声明可发布入口，文件白名单固定只含运行所�
   assert.equal(pkg.dsh?.bundle?.patch, './cordis.patch.yml')
   assert.equal(pkg.dsh?.client?.platform, 'web')
 
-  const expectedFiles = [
+  const expectedFiles = ['wire.mjs','service.mjs','replica.mjs','tools.mjs',
     'icons/icon.png', 'index.mjs', 'native.mjs', 'files.mjs', 'client.js', 'editor.mjs', 'bundle.js',
     'cordis.patch.yml', 'markdown/build.mjs', 'markdown/editor.mjs', 'markdown/layout.mjs',
     'markdown/package.json', 'markdown/package-lock.json', 'README.md', 'LICENSE', 'THIRD-PARTY-NOTICES.md',
@@ -79,4 +79,32 @@ test('bundle.js 内嵌构建后的 client.js 与编辑器代码，保留第三�
   assert.match(bundle.slice(0, bundle.indexOf('\n*/')), /MIT License/)
   const notices = read('THIRD-PARTY-NOTICES.md')
   assert.match(notices, /CodeMirror|Lezer|MIT/i)
+})
+
+test('Typert 描述同时匹配客户端、服务名称、参数与可取消的订阅',async()=>{
+  const {registerHooks}=await import('node:module')
+  const hook=registerHooks({resolve(specifier,context,next){
+    if(specifier==='zod'||specifier==='@deepseek-ai/dsh-typert-protocol/remote-info')
+      return next(specifier,{...context,parentURL:new URL('./markdown/build.mjs',import.meta.url).href})
+    return next(specifier,context)
+  }})
+  try{
+    const {TYPERT}=await import(pkg.exports['./typert'])
+    assert.equal(TYPERT.package,pkg.name)
+    assert.equal(TYPERT.face,'host')
+    const [request,watch]=TYPERT.invocations
+    assert.equal(TYPERT.invocations.length,2)
+    assert.equal(watch.mode,'stream')
+    assert.equal(watch.cancellation.parameter,'signal')
+    assert.equal(request.mode,undefined)
+    for(const endpoint of [request,watch]){
+      assert.equal(endpoint.service,'writingTogether')
+      assert.deepEqual(endpoint.parameters.map(p=>p.name),['body'])
+      assert.equal(endpoint.result.typeSymbol,'string')
+      assert.ok(read('bundle.js').includes(endpoint.service+'/'+endpoint.method))
+      assert.ok(read('index.mjs').includes(endpoint.method+'(body'))
+    }
+    for(const entry of ['index.mjs','client.js','bundle.js','editor.mjs','replica.mjs'])
+      assert.ok(!read(entry).includes('/ka-writing'))
+  }finally{hook.deregister()}
 })

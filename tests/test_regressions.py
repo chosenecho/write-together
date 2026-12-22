@@ -113,11 +113,16 @@ class Controls(unittest.TestCase):
                 run.Session({},None,None)._check(None,SimpleNamespace(work=path.parent),
                                                 {'tool_calls':[]},{},{'x':old})
 
-    def test_save_request(self):
-        session = run.Session({},None,None)
-        session.events = []
-        session._observe(SimpleNamespace(url='http://localhost/ka-writing',method='POST',
-                                         post_data_json={'action':'save','path':'x'}))
+    def test_save_detection(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            session = run.Session({},work,None)
+            session._do = lambda page, action: (work/'x').write_text('saved')
+            result = session._step(SimpleNamespace(screenshot=lambda **k:None),
+                                   SimpleNamespace(work=work),None,1,
+                                   {'do':[{}],'expect':{'saves':['x']}})
+            self.assertEqual(result['status'],'pass',result['reason'])
+            self.assertEqual(result['events'],[{'action':'save','path':'x'}])
         for want in [{'no_save':['x']},{'saves':[]},{'saves':['x','x']}]:
             with self.subTest(want=want), self.assertRaises(run.StepFailed):
                 session._check(None,None,{'tool_calls':[], 'events':session.events},want,{})

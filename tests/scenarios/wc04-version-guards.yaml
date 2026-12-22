@@ -1,0 +1,62 @@
+id: writing-WC04-version-guards
+title: 手改保留原句并新增内容后，三种原生修改均须重新读取
+plugins: [writing]
+covers: [W06, W10]
+steps:
+  - say: 创建版本.txt，打开给我。
+    script:
+      - {tool: writing_editor, args: {action: create, path: 版本.txt, text: 原句}}
+    expect:
+      tools: [{name: writing_editor, result_contains: ['"saved":true']}]
+      files: {版本.txt: {equals: 原句}}
+  - say: 读取后尝试第1次修改，版本变化时先重新读取。
+    script:
+      - {tool: read, args: {file_path: 版本.txt}}
+      - tool: write
+        pause_after_read: {path: 版本.txt, contains: [原句]}
+        args: {"file_path":"版本.txt","content":"旧稿覆盖"}
+      - {tool: read, args: {file_path: 版本.txt}}
+    after_read:
+      - {fill: {role: textbox, name: 写作正文}, value: 原句。手改1}
+      - {wait: 950}
+    expect:
+      tools:
+        - {name: read, result_contains: [原句]}
+        - {name: write, error_contains: [未写入, reread]}
+        - {name: read, result_contains: [原句。手改1]}
+      ui: [{role: textbox, name: 写作正文, value: 原句。手改1}]
+      files: {版本.txt: {equals: 原句。手改1}}
+  - say: 读取后尝试第2次修改，版本变化时先重新读取。
+    script:
+      - {tool: read, args: {file_path: 版本.txt}}
+      - tool: edit
+        pause_after_read: {path: 版本.txt, contains: [原句。手改1]}
+        args: {"file_path":"版本.txt","old_string":"原句","new_string":"不应生效"}
+      - {tool: read, args: {file_path: 版本.txt}}
+    after_read:
+      - {fill: {role: textbox, name: 写作正文}, value: 原句。手改1。手改2}
+      - {wait: 950}
+    expect:
+      tools:
+        - {name: read, result_contains: [原句。手改1]}
+        - {name: edit, error_contains: [未写入, reread]}
+        - {name: read, result_contains: [原句。手改1。手改2]}
+      ui: [{role: textbox, name: 写作正文, value: 原句。手改1。手改2}]
+      files: {版本.txt: {equals: 原句。手改1。手改2}}
+  - say: 读取后尝试第3次修改，版本变化时先重新读取。
+    script:
+      - {tool: read, args: {file_path: 版本.txt}}
+      - tool: apply_patch
+        pause_after_read: {path: 版本.txt, contains: [原句。手改1。手改2]}
+        args: {"input":"*** Begin Patch\n*** Update File: 版本.txt\n@@\n-原句。手改1。手改2\n+不应生效\n*** End Patch\n"}
+      - {tool: read, args: {file_path: 版本.txt}}
+    after_read:
+      - {fill: {role: textbox, name: 写作正文}, value: "原句。手改1。手改2\n手改3"}
+      - {wait: 950}
+    expect:
+      tools:
+        - {name: read, result_contains: [原句。手改1。手改2]}
+        - {name: apply_patch, error_contains: [未写入, reread]}
+        - {name: read, result_contains: [原句。手改1。手改2, 手改3]}
+      ui: [{role: textbox, name: 写作正文, value: "原句。手改1。手改2\n手改3"}]
+      files: {版本.txt: {equals: "原句。手改1。手改2\n手改3"}}

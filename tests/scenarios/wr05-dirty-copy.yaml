@@ -14,7 +14,7 @@ steps:
       files:
         草稿.md: {equals: *original}
   - say: 把当前稿另存为新副本.md，核对后切回草稿.md 并收起。
-    during_claim: {path: 草稿.md, disk: 磁盘原文, text: 最新手改正文}
+    before_tools: {path: 草稿.md, disk: 磁盘原文, text: 最新手改正文}
     script:
       - {tool: writing_editor, args: {action: state}}
       - {tool: writing_editor, args: {action: copy, path: 新副本.md}}

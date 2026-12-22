@@ -92,6 +92,7 @@ class Host:
         if set(versions.values()) != {self.cfg['runtime']['dsh']}:
             raise ValueError(f'DSH versions differ: {versions}')
         link_dir(modules / '@deepseek-ai', self.modules)
+        link_dir(modules / 'zod', self.modules.parent / 'zod')
         info = pack(modules / 'dsh-writing', self.environment(), self.cfg)
         if info['version'] != json.loads((ROOT / 'package.json').read_text('utf8'))['version']:
             raise ValueError('packed writing version mismatch')
@@ -126,7 +127,10 @@ class Host:
 ''', encoding='utf8')
 
     def start(self):
-        port = free_port(int(os.environ.get('TT_HOST_FIRST_PORT', '18980')))
+        # A restart must keep its browser origin (localStorage and sessionStorage).
+        if not hasattr(self, 'port'):
+            self.port = free_port(int(os.environ.get('TT_HOST_FIRST_PORT', '28360')))
+        port = self.port
         env = self.environment()
         command = [str(runtime.node_bin(self.cfg)), '--require', str(KIT / 'loopback.cjs'),
                    str(self.modules / 'dsh/lib/bin.js'),

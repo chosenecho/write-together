@@ -65,6 +65,7 @@ class ModelServer:
         self.calls = []
         self.finished = set()
         self.errors = []
+        self.input_ready = threading.Event()
         self.read_ready = threading.Event()
         self.resume = threading.Event()
         server = self
@@ -132,6 +133,11 @@ class ModelServer:
                              if m['role'] == 'user' and self.message in message_text(m['content'])), '')
                 if not has_quote(user, self.quote):
                     self.errors.append('full quote missing from this turn’s user message')
+        if step and step.get('pause_for_input'):
+            self.resume.clear()
+            self.input_ready.set()
+            if not self.resume.wait(30):
+                self.errors.append('timed out waiting for input')
         if step and step.get('pause_after_read'):
             calls = self.turn_calls(turn)
             if not read_matches(calls, step['pause_after_read']):

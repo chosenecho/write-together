@@ -147,7 +147,6 @@ class Session:
                     self._open(page, host)
                     self.events = []
                     self.work = host.work
-                    page.on('request', self._observe)
                     for index, step in enumerate(sc['steps'], 1):
                         record = self._step(page, host, model, index, step)
                         result['steps'].append(record)
@@ -178,15 +177,6 @@ class Session:
                 group.update(status='unverified', blocked_by=result['reason'])
         return result
 
-    def _observe(self, request):
-        if request.url.endswith('/ka-writing') and request.method == 'POST':
-            data = request.post_data_json
-            if data['action'] in ('save','create','claim','ack'):
-                event = {k:data[k] for k in ('action','path','dirty','current','result') if k in data}
-                if self.last_input is not None:
-                    event['since_input_ms'] = round(1000*(time.monotonic()-self.last_input))
-                self.events.append(event)
-
     def _open(self, page, host):
         page.goto(host.url, wait_until='domcontentloaded')
         notice = page.get_by_role('button', name='继续', exact=True).first
@@ -210,12 +200,15 @@ class Session:
         record = {'index': index, 'say': step.get('say'), 'do': step.get('do'), 'status': 'pass', 'reason': None,
                   'tool_calls': []}
         self.events = record['events'] = []
-        self.dirty = step.get('during_claim')
-        self.claims = 0
-        self.trigger_error = None
+        self.dirty = step.get('before_tools')
+        self.checkpoints = 0
         self.last_input = None
         expect_ = step['expect']
         before = {name: digest(host.work / name) for name in expect_.get('unchanged', [])}
+        tracked = set(expect_.get('saves', [])) | set(expect_.get('no_save', []))
+        if 'saves' in expect_:
+            tracked.update(before)
+        original = {name: digest(host.work / name) for name in tracked}
         try:
             if 'say' in step:
                 # Expand Windows 8.3 temp paths so the sandbox ACL sees the
@@ -224,15 +217,17 @@ class Session:
                 model.begin_turn(script, step.get('reply', FINAL_TEXT), expect_.get('quote'), message=step['say'])
                 try:
                     if self.dirty:
-                        page.route('**/ka-writing', self._claim)
+                        for item in script[:2]:
+                            item['pause_for_input'] = True
                     self._say(page, model, step['say'], step.get('after_read'), step.get('before_send'))
                 finally:
-                    if self.dirty:
-                        page.unroute('**/ka-writing', self._claim)
                     model.resume.set()
                     record['tool_calls'] = model.turn_calls()
             for action in step.get('do', []):
                 self._do(page, action)
+            for name, old in original.items():
+                if digest(host.work / name) != old:
+                    self.events.append({'action':'save', 'path':name})
             self._check(page, host, record, expect_, before)
         except Unverified as error:
             record['status'], record['reason'] = 'unverified', str(error)
@@ -247,20 +242,6 @@ class Session:
         record['seconds'] = round(time.monotonic() - start, 1)
         return record
 
-    def _claim(self, route):
-        # Let the real request through unchanged after typing at claim time.
-        try:
-            req = route.request
-            if req.method == 'POST' and req.post_data_json['action'] == 'claim' and self.claims < 2:
-                self.claims += 1
-                page = req.frame.page
-                self._type_dirty(page, self.dirty['text'] if self.claims == 2 else self.dirty['text'][:-1])
-                self._dirty_check(page, self.dirty)
-        except Exception as error:
-            self.trigger_error = error
-        finally:
-            route.continue_()
-
     def _type_dirty(self, page, text):
         editor = page.get_by_role('textbox', name='写作正文')
         editor.press('Control+a', timeout=3000)
@@ -272,7 +253,7 @@ class Session:
         disk = digest(self.work / spec['path'])
         self.events.append({'action':'checkpoint', 'status':status, 'disk':disk})
         if status != '未保存' or file_problem(self.work / spec['path'], {'equals':spec['disk']}):
-            if any(e['action']=='save' and e.get('since_input_ms',0) >= 550 for e in self.events):
+            if self.last_input is not None and time.monotonic() - self.last_input >= .55:
                 raise Unverified('autosave preceded the dirty checkpoint')
             raise StepFailed(f'expected dirty editor and original disk version, saw {status}')
 
@@ -288,12 +269,13 @@ class Session:
         deadline = time.monotonic() + TURN_TIMEOUT
         while time.monotonic() < deadline:
             page.wait_for_timeout(120 if self.dirty else 400)
-            if self.trigger_error:
-                raise self.trigger_error
-            if self.dirty and self.claims == 1:
-                # Continue typing during the gap between state and copy polls.
-                self.last_input = time.monotonic()
-                page.keyboard.insert_text('续')
+            if self.dirty and model.input_ready.is_set():
+                model.input_ready.clear()
+                self.checkpoints += 1
+                self._type_dirty(page, self.dirty['text'] if self.checkpoints == 2 else self.dirty['text'][:-1])
+                self._dirty_check(page, self.dirty)
+                page.wait_for_timeout(70)
+                model.resume.set()
             if model.errors:
                 raise StepFailed('model server: ' + model.errors[0])
             if after_read and model.read_ready.is_set():
@@ -304,8 +286,8 @@ class Session:
             if FAILED_TURN.search(page.locator('main').inner_text() if page.locator('main').count() else ''):
                 raise StepFailed('host reported a failed turn')
             if model.turn in model.finished and send.count() and send.first.is_visible():
-                if self.dirty and self.claims != 2:
-                    raise StepFailed('missing state/copy claims')
+                if self.dirty and self.checkpoints != 2:
+                    raise StepFailed('missing pre-tool checkpoints')
                 if after_read:
                     raise Unverified('read did not match before edit')
                 page.wait_for_timeout(500)

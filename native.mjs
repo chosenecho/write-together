@@ -1,4 +1,4 @@
-// Only coordinate a live local manuscript. Leave tool arguments, permissions and results to Harness.
+// Coordinate the session manuscript even when there is no mounted view. Leave tool arguments, permissions and results to Harness.
 import {randomUUID} from 'node:crypto'
 import {basename,matchesGlob,relative,resolve} from 'node:path'
 
@@ -51,13 +51,19 @@ export function nativeBridge(ctx,request,active,onFailure=()=>{}) {
   })
   return async (exec,next)=>{
     const session=exec.agent?.session,sid=session?.id,a=exec.arguments
-    if(exec.host || !sid || !active.has(sid))return next()
+    if(exec.host || !sid || !active.size)return next()
     const shell=['pwsh','bash'].includes(exec.name) && typeof a?.command==='string' && rangeReader.test(a.command)
     const names=paths(exec.name,a).filter(p=>typeof p==='string')
     if(!shell && !names.length)return next()
     const panes=active.get(sid)
-    const peers=panes.peers??[panes]
-    if(shell && !peers.some(p=>a.command.toLowerCase().includes(basename(p.path).toLowerCase())))return next()
+    const peers=panes?.peers??(panes?[panes]:[])
+    const others=[...active.values()].filter(p=>p!==panes && p.book?.key)
+    if(!peers.length && !others.length)return next()
+    if(panes?.book && panes.book.observationGeneration!==panes.book.generation){
+      reads.delete(session)
+      panes.book.observationGeneration=panes.book.generation
+    }
+    if(shell && ![...peers,...others].some(p=>a.command.toLowerCase().includes(basename(p.path).toLowerCase())))return next()
     // Capture the open DSH turn before any await. Appended messages share its start sequence.
     const start=ctx.agents?.turnBoundaryOf(session).openTurnStartSeq
     const turnId=Number.isSafeInteger(start) && start>=0 ? sid+':'+start : undefined
@@ -75,12 +81,28 @@ export function nativeBridge(ctx,request,active,onFailure=()=>{}) {
       const file=key(target)
       const hit=shell ? mentionsFile(a,cwd,ctx.fs.processPath(target))
         : files.has(file) || (exec.name==='grep' && searches(ctx,files.values().next().value,target,a.include))
-      if(hit)matches.push({...pane,file,target})
+      if(hit){
+        if(pane.book && pane.book.key!==file)throw Error('文稿的实际文件目标已变化，请重新打开')
+        matches.push({...pane,file,target})
+      }
+    }
+    // Another session may have this same file open, including under an alias.
+    // A foreign tool never saves that session's draft or acquires its AI history.
+    for(const pane of others){
+      const {key:file,root}=pane.book
+      if(root!==scope.workspaceRoot || matches.some(p=>p.file===file))continue
+      if(!files.has(file) && !shell && exec.name!=='grep')continue
+      const target=files.get(file)??await ctx.fs.resolve(pane.path,{cwd:root,signal:exec.signal})
+      if(key(target)!==file)continue
+      if(shell && !mentionsFile(a,cwd,ctx.fs.processPath(target)))continue
+      if(exec.name==='grep' && !files.has(file) && !searches(ctx,files.values().next().value,target,a.include))continue
+      matches.push({...pane,file,target,foreign:true})
     }
     if(!matches.length)return next()
+    const guarded=matches.some(p=>p.book)
     if(exec.name==='write' && typeof a.content==='string' && Buffer.byteLength(a.content)>1024*1024)
       throw Error('文稿不能超过 1 MiB，未写入')
-    // Epochs are local to each window. Check each against its own nativeBegin.
+    // A binding captured before path resolution must still match at commit.
     const batch=new Map(matches.map(({file,target})=>[file,{target}]))
     if(matches.some(p=>p.at && Date.now()-p.at>5000))throw Error('编辑器未连接，请先核对文稿')
     if([...batch.keys()].some(file=>locks.has(file)))throw Error('文稿正在执行文件操作，停止并报告')
@@ -93,7 +115,7 @@ export function nativeBridge(ctx,request,active,onFailure=()=>{}) {
       for(const pane of started){
         try {
           const op=batch.get(pane.file)
-          const reply=await request(sid,{action:'nativeEnd',id,failed:error,stale,version:op.observed?.version,committed:!reading && !!op.observed},pane.owner)
+          const reply=await request(pane.book?.sid??sid,{action:'nativeEnd',id,failed:error,stale,version:op.observed?.version,committed:!reading && !!op.observed},pane.owner)
           if(!reply.success)throw Error(reply.error||'文件操作已执行，编辑器同步未确认，勿重复写入')
         } catch(e){failures.push(e)}
       }
@@ -103,7 +125,7 @@ export function nativeBridge(ctx,request,active,onFailure=()=>{}) {
     try {
       exec.signal?.throwIfAborted()
       for(const pane of matches){
-        const begin=await request(sid,{action:'nativeBegin',id,turnId,path:pane.path,epoch:pane.epoch,reading},pane.owner)
+        const begin=await request(pane.book?.sid??sid,{action:'nativeBegin',id,turnId,path:pane.path,epoch:pane.epoch,reading,...(pane.foreign && {foreign:true})},pane.owner,exec.signal)
         if(!begin.success)throw Error(begin.error||'编辑器未确认保存')
         begun.push(pane)
         if(pane.owner && !begin.version)throw Error('编辑器缺少文件版本')
@@ -116,7 +138,7 @@ export function nativeBridge(ctx,request,active,onFailure=()=>{}) {
       const prior=reads.get(session)
       let changed=false
       if(!reading)for(const [file,op] of batch){
-        if(op.version && ((prior.has(file) && prior.get(file)!==op.version) ||
+        if(op.version && ((guarded && !prior.has(file)) || (prior.has(file) && prior.get(file)!==op.version) ||
            (await ctx.fs.stat(op.target,exec.signal)).version!==op.version)){
           changed=true
           break
@@ -135,7 +157,7 @@ export function nativeBridge(ctx,request,active,onFailure=()=>{}) {
       }
       if(result.isError || partial)onFailure(session)
       else for(const [file,op] of batch){
-        if(reading)prior.set(file,op.observed?.version??op.version)
+        if(reading && (op.observed?.version || !guarded))prior.set(file,op.observed?.version??op.version)
         else prior.delete(file)
       }
       return result

@@ -228,13 +228,13 @@ test('插件为当前会话注册写作页签与关闭处理器，关闭时保�
   assert.equal(m.snapshot().status, '磁盘写入失败')
   assert.equal(workspace.control.disk('草稿.md'), '原文')
   assert.deepEqual(opened, [{sid: 's1', kind: 'writing'}], '保存失败应重新展开当前写作页签')
-  assert.equal(workspace.sessionStorageFor('s1').get('writing-hidden:s1'), undefined)
+  assert.equal(workspace.sessionStorageFor('s1').get('dsh-writing:v2:hidden:s1'), undefined)
 
   workspace.control.failSaves = null
   closeHandlers[0].handler('s1')
   await new Promise(resolve => setImmediate(resolve))
   assert.equal(workspace.control.disk('草稿.md'), '新稿')
-  assert.equal(workspace.sessionStorageFor('s1').get('writing-hidden:s1'), '1')
+  assert.equal(workspace.sessionStorageFor('s1').get('dsh-writing:v2:hidden:s1'), '1')
   assert.deepEqual(opened, [{sid: 's1', kind: 'writing'}], '保存成功后只隐藏，不再重新展开')
 })
 
@@ -320,28 +320,14 @@ test('W-A 文档预览可编辑两种格式且不覆盖未保存原稿',async()=
   }
 })
 
-test('W-B 真实客户端轮询同轮另存、核对、切回、关闭',async t=>{
-  t.mock.timers.enable({apis:['setTimeout']})
-  const {m,workspace,start}=mount()
-  await m.run({action:'create',path:'a.md',text:'原稿'})
-  m.manual('最新')
-  m.bind({visible:()=>true,reveal:()=>true,paragraphs:()=>[]})
-  const queue=[{action:'copy',path:'b.md'},{action:'state'},{action:'open',path:'a.md'},{action:'close'}]
-  const replies=[]
-  m.call=async(action,data)=>action==='poll'?{id:'job',args:queue.shift()}:action==='claim'?{claimed:true}:replies.push(data.result)
+test('切会话卸载时释放当前订阅，展示只作用于对应会话',()=>{
+  const {m,start,opened}=mount('A')
+  let stopped=false
+  m.watch=show=>{show();return ()=>{stopped=true}}
   const stop=start()
-  try {
-    for(const ms of [500,850,850,850]){
-      t.mock.timers.tick(ms)
-      await new Promise(resolve=>setImmediate(resolve))
-    }
-    assert.equal(replies.length,4)
-    for(const r of replies)assert.ok(r.success,r.error)
-    assert.deepEqual(replies.map(r=>r.path),['b.md','b.md','a.md','a.md'])
-    assert.ok(replies[3].closed)
-    assert.equal(workspace.control.disk('a.md'),'原稿')
-    assert.equal(workspace.control.disk('b.md'),'最新')
-  } finally {stop()}
+  assert.deepEqual(opened,[{sid:'A',kind:'writing'}])
+  stop()
+  assert.equal(stopped,true)
 })
 
 test('另存保留子目录、多点文件名，取消后焦点回到快捷按钮',async()=>{
@@ -419,24 +405,17 @@ test('Markdown 两种模式明确当前选中状态，纯文本无模式操作',
   for(const label of ['排版','源码'])assert.equal(button(render(),label),undefined)
 })
 
-test('W-B 已保存但展开失败后允许同轮重开原文件',async t=>{
-  t.mock.timers.enable({apis:['setTimeout']})
-  const {m,workspace,start}=mount()
-  const queue=[{action:'create',path:'a.md',text:'正文'},{action:'open',path:'a.md'}]
-  const replies=[]
-  m.bind({visible:()=>true,reveal:()=>{if(!replies.length)throw Error('展开失败');return true}})
-  m.call=async(action,data)=>action==='poll'?{id:'job',args:queue.shift()}:action==='claim'?{claimed:true}:replies.push(data.result)
-  const stop=start()
-  try{
-    for(const ms of [500,850]){
-      t.mock.timers.tick(ms)
-      await new Promise(resolve=>setImmediate(resolve))
-    }
-    assert.equal(replies[0].saved,true)
-    assert.equal(replies[0].success,false)
-    assert.equal(replies[1].success,true,replies[1].error)
-    assert.equal(workspace.control.calls.filter(c=>c.action==='create').length,1)
-  }finally{stop()}
+test('后台快照保留本窗口的模式与手改选区，切稿清除选区',async()=>{
+  const {m}=mount()
+  await m.run({action:'create',path:'a.md',text:'原文'})
+  m.set({source:true})
+  m.select(0,2)
+  const {selected,source,...state}=m.snapshot()
+  m.receive({...state,text:'原文续写'})
+  assert.equal(m.snapshot().source,true)
+  assert.deepEqual(m.snapshot().selected,{start:0,end:2})
+  m.receive({...state,path:'b.md'},true)
+  assert.equal(m.snapshot().selected,false)
 })
 
 test('窄栏浮层跟随系统主题，工具栏和底栏留在滚动正文之外',async()=>{

@@ -2,73 +2,9 @@
 // 使用内存文件系统和合成文稿，不访问真实工作区。
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {posix} from 'node:path'
+import {fixture} from './tests/helpers/workspace.mjs'
 import {document} from './files.mjs'
-
 const LIMIT = 1024 * 1024
-
-function fixture() {
-  const files = new Map()
-  const stats = {readBytes: 0, writes: []}
-  let revision = 0
-  const control = {
-    files, stats,
-    put(path, text) {
-      const version = String(++revision)
-      files.set(path, {type: 'file', version, text, size: Buffer.byteLength(text)})
-      return version
-    },
-    putBytes(path, bytes) {
-      const version = String(++revision)
-      files.set(path, {type: 'file', version, bytes, size: bytes.length})
-      return version
-    },
-    onRead: null,
-  }
-  const fs = {
-    resolve: (path, {cwd = '/'} = {}) => posix.resolve(cwd, path),
-    processPath: path => path,
-    contains: (root, path) => path.startsWith(root + '/'),
-    listDir: async root => {
-      const entries = new Map()
-      for (const [path, file] of files) {
-        if (!path.startsWith(root + '/')) continue
-        const [name, ...rest] = path.slice(root.length + 1).split('/')
-        if (rest.length) entries.set(name, {name, type: 'directory', target: root + '/' + name, size: 0})
-        else if (/\.(md|txt)$/i.test(name)) entries.set(name, {name, type: 'file', target: path, size: file.size})
-      }
-      return [...entries.values()]
-    },
-    stat: async path => {
-      const file = files.get(path)
-      if (!file) throw Object.assign(Error('not found'), {code: 'FS_NOT_FOUND'})
-      return {type: file.type ?? 'file', version: file.version, size: file.size}
-    },
-    readBytes: (path, _signal, limit) => {
-      stats.readBytes++
-      const file = files.get(path)
-      control.onRead?.(path, file)
-      const bytes = file.bytes ?? Buffer.from(file.text)
-      return bytes.subarray(0, limit)
-    },
-    writeText(path, text, intent, _signal, policy) {
-      stats.writes.push({path, text, intent, policy})
-      if (intent.kind === 'createIfAbsent') assert.equal(files.has(path), false, 'create must not overwrite')
-      else {
-        assert.equal(intent.kind, 'replaceIfVersion')
-        if(intent.version!==files.get(path)?.version) throw Object.assign(Error('stale version'),{code:'FS_STALE_VERSION'})
-      }
-      const version = control.put(path, text)
-      return {version}
-    },
-  }
-  const ctx = {
-    fs,
-    workspaceFiles: {scopeOf: id => id === 's' ? {workspaceRoot: '/work'} : undefined},
-  }
-  const call = (data = {}) => document(ctx, {sessionId: 's', path: '写作/a.md', ...data})
-  return {control, fs, ctx, call}
-}
 
 test('列表只返回当前工作区内的 .md/.txt，保留子目录并跳过隐藏项、外部项与超限文件', async () => {
   const {fs, ctx, control} = fixture()
