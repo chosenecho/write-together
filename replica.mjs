@@ -1,4 +1,4 @@
-import {createEditor} from './editor.mjs'
+import {createEditor,untitled} from './editor.mjs'
 
 export function connect(ctx,remote){
   let unmount,closed=false
@@ -11,12 +11,13 @@ export function connect(ctx,remote){
   return ready
 }
 
-export function replica(sessionId,ready,window){
+export function replica(sessionId,ready,window,documentId,windowId){
   const owner=crypto.randomUUID()
+  let exposed=true
   let instance,quoted,seq=-1,revision,generation,subscription,tail=Promise.resolve(),unsent=false,serial=0
   async function rpc(action,data={}){
     const api=await ready
-    const result=await api.writingTogether.request(JSON.stringify({sessionId,owner,action,revision,id:crypto.randomUUID(),...data}))
+    const result=await api.writingTogether.request(JSON.stringify({sessionId,owner,documentId,action,revision,id:crypto.randomUUID(),...data}))
     if(!result.ok)throw Error('连接中断，保存结果待核对')
     const r=JSON.parse(result.value??result.data??result.result)
     if(r.error && typeof r.error==='string')throw Object.assign(Error(r.error),{code:r.code})
@@ -44,11 +45,12 @@ export function replica(sessionId,ready,window){
         const r=await rpc(action,{path:data.path,...(action==='create' && {text:data.text})})
         accept(r,true)
         const s=r.state
-        return {version:s.version,workspaceId:s.workspaceId,filePath:s.filePath,text:s.bom+s.text.replace(/\n/g,s.eol)}
+        return {binding:{path:s.path,filePath:s.filePath,fresh:s.fresh},version:s.version,workspaceId:s.workspaceId,filePath:s.filePath,text:s.bom+s.text.replace(/\n/g,s.eol)}
       })
     }}
   const m=createEditor(sessionId,env)
   function accept(frame,metadataOnly=false){
+    if(frame.documentId!==documentId)throw Error('文稿绑定已变化，请重新打开')
     if(instance && instance!==frame.instance){
       if(unsent || m.snapshot().composing)throw Error('输入尚未同步，已暂停相关读写')
       seq=-1
@@ -76,19 +78,20 @@ export function replica(sessionId,ready,window){
       accept(r,true)
       if(token===serial){
         unsent=false
-        m.set({canUndo:r.state.canUndo,canRedo:r.state.canRedo,historyNotice:r.state.historyNotice})
+        m.set({...(r.state.fresh&&untitled(r.state.path)&&!m.snapshot().error&&{status:'草稿已暂存'}),pristine:r.state.pristine,canUndo:r.state.canUndo,canRedo:r.state.canRedo,historyNotice:r.state.historyNotice})
       }
     }).catch(failure)
   }
   function report(){
     if(!subscription || !revision)return
     const {selected,source}=m.snapshot()
-    void rpc('view',{visible:m.visible()&&!window.document.hidden,mode:source?'source':'formatted',
+    void rpc('view',{visible:exposed&&m.visible()&&!window.document.hidden,mode:source?'source':'formatted',
       selection:selected?[selected.start,selected.end]:quoted}).catch(()=>{})
   }
   async function display(d,live){
     if(!live() || unsent || m.snapshot().composing)return false
-    if(d.action==='close'){await subscription.hide();return true}
+    if(d.openId)return subscription.show(d.openId)
+    if(d.action==='close'){await subscription.hide();exposed=false;report();return true}
     const s=m.snapshot()
     m.set({mark:d.mark??null,...(d.mode && {source:d.mode==='source'})})
     await subscription.show()
@@ -109,7 +112,7 @@ export function replica(sessionId,ready,window){
     const start=async()=>{
       const api=await ready
       if(!live())return
-      const body=JSON.stringify({sessionId,owner})
+      const body=JSON.stringify({sessionId,owner,documentId,windowId})
       const stream=sub.stream=api.$stream({name:'writing:'+owner,open:signal=>api.writingTogether.watch(body,signal),ended:()=>new Error('写作连接中断')})
       let last
       for await(const frame of stream){
@@ -141,7 +144,36 @@ export function replica(sessionId,ready,window){
     accept(r)
     report()
   }).catch(failure)
-  return {...m,watch,refresh,restore:refresh,
+  return {...m,report,expose(value){exposed=value;report()},revision:()=>revision,rpc,watch,refresh,restore:refresh,
+    async save(){
+      const s=m.snapshot()
+      if(s.fresh&&untitled(s.path))return false
+      if(s.fresh&&!s.dirty)m.set({dirty:true})
+      return m.save()
+    },
+    async file(action,options={}){
+      const s=m.snapshot()
+      if(s.composing||s.busy||s.saving)throw Error('请等待输入或保存结束')
+      m.pause()
+      m.flushStash()
+      m.set({busy:true,copying:true})
+      try{
+        return await enqueue(async()=>{
+          if(unsent)throw Error('输入尚未同步')
+          const result=await rpc(action,options)
+          m.set({busy:false,copying:false})
+          accept(result)
+          report()
+          if(m.snapshot().fresh&&m.snapshot().dirty&&!m.snapshot().review)m.resumeSave()
+          return result
+        })
+      }catch(e){
+        m.set({busy:false,copying:false})
+        await refresh()
+        if(s.dirty||m.snapshot().pendingPath)m.set({error:true,status:e.message})
+        throw e
+      }finally{m.set({busy:false,copying:false})}
+    },
     async open(...args){
       const ok=await m.open(...args)
       if(ok && m.snapshot().dirty && !unsent)await submit()
@@ -156,8 +188,15 @@ export function replica(sessionId,ready,window){
     manual(text){quoted=null;m.manual(text);if(!m.snapshot().composing)void submit()},
     select(...args){quoted=null;m.select(...args);report()},
     quote(area,actions){
-      m.quote(area,actions)
-      if(!m.snapshot().quoteError)quoted=[area.selectionStart,area.selectionEnd]
+      const {path}=m.snapshot()
+      const range=area.selectionStart+'-'+area.selectionEnd
+      m.quote(area,windowId&&actions?{insertQuote:(text,summary)=>actions.insertQuote(
+        '《'+path+'》 · '+text+'\n（写作引用，原文位置 '+range+'，请按来源核对）\n[写作引用 '+(documentId??'legacy')+' '+revision+' '+range+']',
+        {...summary,title:path+' · '+summary.title,label:path+' · '+summary.label})}:actions)
+      if(!m.snapshot().quoteError){
+        quoted=[area.selectionStart,area.selectionEnd]
+        if(windowId)void rpc('quotation',{start:quoted[0],end:quoted[1]}).catch(()=>{})
+      }
       report()
     },
     set(change){
@@ -168,7 +207,19 @@ export function replica(sessionId,ready,window){
     },
     async close(reopen){
       const view=subscription,path=m.snapshot().path
-      await m.close(()=>{if(view===subscription && view)return reopen?.()})
+      if(m.snapshot().fresh&&untitled(path)&&!m.snapshot().composing&&!m.snapshot().pendingPath){
+        m.pause()
+        m.flushStash()
+        try{
+          return await enqueue(async()=>{
+            if(unsent||m.snapshot().path!==path)throw Error('草稿尚未同步')
+            const r=await rpc('hide',{path})
+            return r.hidden
+          })
+        }catch(e){failure(e);return reopen?.()}
+      }
+      if(m.snapshot().review&&m.snapshot().dirty){m.flushStash();return reopen?.()}
+      await m.close(()=>{if(documentId || (view===subscription && view))return reopen?.()})
       if(!m.snapshot().dirty && path===m.snapshot().path)await enqueue(()=>rpc('hide',{path})).catch(failure)
     },
     history:action=>enqueue(async()=>{const r=await rpc(action);accept(r);return r}).catch(failure),

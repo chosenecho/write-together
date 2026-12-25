@@ -1,0 +1,25 @@
+// Only called in a disposable test profile, on its own synthetic fixtures.
+export async function probeMove(ctx,sid){
+  const fs=ctx.fs, scope=await ctx.workspaceFiles.scopeOf(sid)
+  const resolve=name=>fs.resolve(name,{cwd:scope.workspaceRoot})
+  const policy=ctx.get?.('sandboxPolicy')?.resolve({session:ctx.sessions.get(sid)})
+  async function move(from,to,{stale=false,hunks}={}){
+    const source=await resolve(from), destination=await resolve(to)
+    const {version}=await fs.stat(source)
+    try{
+      const result=await fs.moveFile(source,destination,{
+        expectedSource:{version:stale?'stale':version},expectedDestination:{kind:'createIfAbsent'},hunks
+      },undefined,policy)
+      return {deleted:result.sourceDeleted,code:result.sourceFailure?.code}
+    }catch(e){return {code:e.code||e.message}}
+  }
+  return {
+    collision:await move('move.txt','taken.txt'),
+    stale:await move('move.txt','moved.txt',{stale:true}),
+    valid:await move('move.txt','moved.txt'),
+    locked:await move('locked.txt','second.txt'),
+    guarded:await move('guarded.txt','safe.txt',{hunks:[
+      {lineNumber:1,oldLines:['One'],newLines:['\uFEFFOne'],isEndOfFile:false}
+    ]})
+  }
+}

@@ -1,6 +1,6 @@
 # Release checklist
 
-0.3.11 候选的验收结果和未验证项见[第五阶段验收记录](docs/acceptance-phase5.md)。
+本版变更见[更新记录](CHANGELOG.md)。工程回归和真实模型覆盖情况见[开发计划](docs/development-plan.md)。
 
 ## Before tagging
 

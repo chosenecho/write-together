@@ -5,5 +5,5 @@ const {outputFiles:[bundle],metafile}=await build({nodePaths:['./node_modules'],
 const roots=new Set(Object.keys(metafile.inputs).map(file=>file.match(/^node_modules\/(?:@[^/]+\/)?[^/]+/)?.[0]).filter(Boolean))
 const notices=await Promise.all([...roots].map(async root=>root.slice(13)+'\n'+await readFile(root+'/LICENSE','utf8').catch(async e=>{if(!root.includes('@deepseek-ai'))throw e;return 'MIT License (DeepSeek Harness)'})))
 await writeFile('../bundle.js', '/*!\n'+notices.join('\n')+'\n*/\n'+
-  "window.__ModuleLoader__.load({id:'dsh-writing',factory(require){\n"+
+  "window.__ModuleLoader__.load({id:'dsh-writing-together',factory(require){\n"+
   bundle.text+'return WritingClient.start(require)\n}})\n')

@@ -12,7 +12,7 @@ const read = path => readFileSync(join(root, path), 'utf8').replace(/\r\n/g, '\n
 const pkg = JSON.parse(read('package.json'))
 
 test('package.json 声明可发布入口，文件白名单固定只含运行所需文件且均存在', () => {
-  assert.equal(pkg.name, 'dsh-writing')
+  assert.equal(pkg.name, 'dsh-writing-together')
   assert.match(pkg.version, /^\d+\.\d+\.\d+$/)
   assert.equal(pkg.type, 'module')
   assert.equal(pkg.license, 'MIT')
@@ -22,7 +22,7 @@ test('package.json 声明可发布入口，文件白名单固定只含运行所�
   assert.equal(pkg.dsh?.bundle?.patch, './cordis.patch.yml')
   assert.equal(pkg.dsh?.client?.platform, 'web')
 
-  const expectedFiles = ['wire.mjs','service.mjs','replica.mjs','tools.mjs',
+  const expectedFiles = ['locale/en.json','locale/zh.json','wire.mjs','service.mjs','replica.mjs','tools.mjs',
     'icons/icon.png', 'index.mjs', 'native.mjs', 'files.mjs', 'client.js', 'editor.mjs', 'bundle.js',
     'cordis.patch.yml', 'markdown/build.mjs', 'markdown/editor.mjs', 'markdown/layout.mjs',
     'markdown/package.json', 'markdown/package-lock.json', 'README.md', 'LICENSE', 'THIRD-PARTY-NOTICES.md',

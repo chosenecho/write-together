@@ -19,7 +19,10 @@ export default class Writing extends TypertRemoteService {
     const domain=await this.ctx.storageDomain.open(defineDomain({
       name:'dsh_writing',version:1,tables:{sessions:{valueSchema:z.object({
         root:z.string(),path:z.string(),version:z.string(),draft:z.string().optional(),
-        revision:z.string(),pending:z.string().optional(),hidden:z.boolean()
+        revision:z.string(),pending:z.string().optional(),hidden:z.boolean(),
+        fresh:z.boolean().optional(),automatic:z.boolean().optional(),pristine:z.boolean().optional(),
+        previous:z.string().optional(),operation:z.string().optional(),
+        intentId:z.string().optional(),intentHash:z.string().optional()
       })}}
     }))
     this.books=new Manuscripts(this.ctx,domain.table('sessions'),dshCachePath('dsh-writing','history'))

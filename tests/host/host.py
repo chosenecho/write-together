@@ -93,12 +93,12 @@ class Host:
             raise ValueError(f'DSH versions differ: {versions}')
         link_dir(modules / '@deepseek-ai', self.modules)
         link_dir(modules / 'zod', self.modules.parent / 'zod')
-        info = pack(modules / 'dsh-writing', self.environment(), self.cfg)
+        info = pack(modules / 'dsh-writing-together', self.environment(), self.cfg)
         if info['version'] != json.loads((ROOT / 'package.json').read_text('utf8'))['version']:
             raise ValueError('packed writing version mismatch')
         self.builds = {'installation': 'isolated manual profile', 'dsh': versions['dsh'], 'writing': info['version'], 'integrity': info['integrity']}
-        bundles = ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app', 'dsh-writing']
-        deps = {'dsh-writing': info['version']}
+        bundles = ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app', 'dsh-writing-together']
+        deps = {'dsh-writing-together': info['version']}
         (self.profile / 'package.json').write_text(json.dumps(
             {'name': 'tt-profile', 'private': True, 'dsh': {'profile': {'bundles': bundles}}, 'dependencies': deps},
             indent=2), encoding='utf8')

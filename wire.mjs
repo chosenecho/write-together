@@ -5,8 +5,8 @@ const codec={mode:'strict',typeSymbol:'string',create:()=>z.string(),jsonSchema:
 const base={service:'writingTogether',invocation:{kind:'direct'},description:'Session manuscript',
   parameters:[{name:'body',source:'json',codec,strictCodec:codec}],result:codec,
   sourceLocation:{file:'index.mjs',line:1,column:1}}
-export const remote=createTypertRemoteInfo({package:'dsh-writing',methods:{
+export const remote=createTypertRemoteInfo({package:'dsh-writing-together',methods:{
   'writingTogether/request':base,
   'writingTogether/watch':{...base,mode:'stream',cancellation:{parameter:'signal'}}
 }},z)
-export const TYPERT={package:'dsh-writing',face:'host',schemas:[],get invocations(){return remote.descriptors},model:{services:[],events:[],objects:[]}}
+export const TYPERT={package:'dsh-writing-together',face:'host',schemas:[],get invocations(){return remote.descriptors},model:{services:[],events:[],objects:[]}}

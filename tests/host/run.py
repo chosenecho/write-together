@@ -96,8 +96,10 @@ def file_problem(path, rule):
 
 
 def role_locator(page, spec):
+    if spec.get('name') == '更多':
+        page=page.locator('.kw-pane:visible')
     if spec.get('scope') == 'footer':
-        page = page.locator('.kw-pane footer')
+        page = page.locator('.kw-pane:visible footer')
     elif spec.get('scope') == 'composer':
         page = page.get_by_role('textbox', name=re.compile('描述你想要构建|发消息或创建任务'))
         if 'text' in spec:
@@ -182,7 +184,7 @@ class Session:
         notice = page.get_by_role('button', name='继续', exact=True).first
         workspace = page.get_by_role('button', name='选择工作区').filter(has_text='默认工作区').first
         composer = page.get_by_role('textbox', name=re.compile('描述你想要构建|发消息或创建任务'))
-        deadline = time.monotonic() + 30
+        deadline = time.monotonic() + 70
         while time.monotonic() < deadline:
             if notice.is_visible():
                 try:
@@ -249,7 +251,7 @@ class Session:
         page.keyboard.insert_text(text)
 
     def _dirty_check(self, page, spec):
-        status = page.locator('.kw-pane footer [role=status]').inner_text(timeout=2000)
+        status = page.locator('.kw-pane:visible footer [role=status]').inner_text(timeout=2000)
         disk = digest(self.work / spec['path'])
         self.events.append({'action':'checkpoint', 'status':status, 'disk':disk})
         if status != '未保存' or file_problem(self.work / spec['path'], {'equals':spec['disk']}):
@@ -365,7 +367,7 @@ class Session:
             page.wait_for_timeout(300)
 
     def _highlight(self, page, rule):
-        mark = page.locator('.kw-pane .wm-hit')
+        mark = page.locator('.kw-pane:visible .wm-hit')
         expect(mark).to_have_text(rule['text'], timeout=2500)
         expect(mark).to_be_in_viewport(ratio=0.95)
         actual = mark.evaluate('''el=>{

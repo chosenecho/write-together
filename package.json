@@ -1,18 +1,22 @@
 {
   "icon": "./icons/icon.png",
-  "name": "dsh-writing",
-  "version": "0.4.0",
-  "description": "A standalone writing editor plugin for DeepSeek Harness",
+  "name": "dsh-writing-together",
+  "version": "0.5.0",
+  "description": "Ask AI for a first draft or select a passage to polish. Edit the text yourself and undo AI changes separately.",
   "repository": "github:ChosenEcho/write-together",
   "homepage": "https://github.com/ChosenEcho/write-together",
   "type": "module",
   "exports": {
+    "./locale/en.json": "./locale/en.json",
+    "./locale/zh.json": "./locale/zh.json",
     ".": "./index.mjs",
     "./client": "./bundle.js",
     "./package.json": "./package.json",
     "./typert": "./wire.mjs"
   },
   "files": [
+    "locale/en.json",
+    "locale/zh.json",
     "icons/icon.png",
     "index.mjs",
     "native.mjs",

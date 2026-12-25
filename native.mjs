@@ -30,7 +30,7 @@ function paths(name,a) {
   return []
 }
 
-export function nativeBridge(ctx,request,active,onFailure=()=>{}) {
+export function nativeBridge(ctx,request,active,onFailure=()=>{},guard) {
   const locks=new Set(), operations=new WeakMap(), reads=new WeakMap()
   const key=p=>p.targetKey??ctx.fs.processPath(p)
   const operation=(target,actor)=>{
@@ -56,12 +56,19 @@ export function nativeBridge(ctx,request,active,onFailure=()=>{}) {
     const names=paths(exec.name,a).filter(p=>typeof p==='string')
     if(!shell && !names.length)return next()
     const panes=active.get(sid)
-    const peers=panes?.peers??(panes?[panes]:[])
-    const others=[...active.values()].filter(p=>p!==panes && p.book?.key)
+    const peers=[...(panes?.peers??(panes?[panes]:[]))]
+    const others=[]
+    for(const pane of active.values()){
+      if(pane===panes || !pane.book?.key)continue
+      if(pane.book.sid===sid)peers.push(pane)
+      else others.push(pane)
+    }
     if(!peers.length && !others.length)return next()
-    if(panes?.book && panes.book.observationGeneration!==panes.book.generation){
-      reads.delete(session)
-      panes.book.observationGeneration=panes.book.generation
+    for(const {book} of peers){
+      if(!book || book.observationGeneration===book.generation)continue
+      if(book.documentId)reads.get(session)?.delete(book.key)
+      else reads.delete(session)
+      book.observationGeneration=book.generation
     }
     if(shell && ![...peers,...others].some(p=>a.command.toLowerCase().includes(basename(p.path).toLowerCase())))return next()
     // Capture the open DSH turn before any await. Appended messages share its start sequence.
@@ -75,6 +82,7 @@ export function nativeBridge(ctx,request,active,onFailure=()=>{}) {
       const target=await ctx.fs.resolve(path,{cwd,signal:exec.signal})
       files.set(key(target),target)
     }
+    if(guard&&!shell&&!['grep','read'].includes(exec.name)&&!(exec.name==='str_replace_editor'&&a.command==='view'))await guard(sid,files.keys())
     const matches=[]
     for(const pane of peers){
       const target=await ctx.fs.resolve(pane.path,{cwd:scope.workspaceRoot,signal:exec.signal})
@@ -115,7 +123,7 @@ export function nativeBridge(ctx,request,active,onFailure=()=>{}) {
       for(const pane of started){
         try {
           const op=batch.get(pane.file)
-          const reply=await request(pane.book?.sid??sid,{action:'nativeEnd',id,failed:error,stale,version:op.observed?.version,committed:!reading && !!op.observed},pane.owner)
+          const reply=await request(pane.book?.sid??sid,{action:'nativeEnd',...(pane.book?.documentId && {documentId:pane.book.documentId}),id,failed:error,stale,version:op.observed?.version,committed:!reading && !!op.observed},pane.owner)
           if(!reply.success)throw Error(reply.error||'文件操作已执行，编辑器同步未确认，勿重复写入')
         } catch(e){failures.push(e)}
       }
@@ -125,7 +133,7 @@ export function nativeBridge(ctx,request,active,onFailure=()=>{}) {
     try {
       exec.signal?.throwIfAborted()
       for(const pane of matches){
-        const begin=await request(pane.book?.sid??sid,{action:'nativeBegin',id,turnId,path:pane.path,epoch:pane.epoch,reading,...(pane.foreign && {foreign:true})},pane.owner,exec.signal)
+        const begin=await request(pane.book?.sid??sid,{action:'nativeBegin',...(pane.book?.documentId && {documentId:pane.book.documentId}),id,turnId,path:pane.path,epoch:pane.epoch,reading,...(pane.foreign && {foreign:true})},pane.owner,exec.signal)
         if(!begin.success)throw Error(begin.error||'编辑器未确认保存')
         begun.push(pane)
         if(pane.owner && !begin.version)throw Error('编辑器缺少文件版本')

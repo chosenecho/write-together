@@ -105,6 +105,10 @@ export function mapSelection(old,text,start,end) {
     return {start:start+pos-a,end:end+pos-a}
 }
 
+export function untitled(path){
+  return /(?:^|[\\/])未命名(?: \(\d+\))?(?:\.(?:md|txt))?$/i.test(path?.trim()??'')
+}
+
 export function createEditor(sessionId, env=globalThis) {
   const {crypto,setTimeout,clearTimeout}=env
   const listeners=new Set()
@@ -190,7 +194,7 @@ export function createEditor(sessionId, env=globalThis) {
   }
   async function save() {
     clearTimeout(timer)
-    if(state.nativeConflict)return false
+    if(state.nativeConflict||state.fresh&&untitled(state.path))return false
     if(saving) return (await saving) && save()
     if(!state.dirty) return true
     if(state.composing || state.busy) return false
@@ -203,7 +207,7 @@ export function createEditor(sessionId, env=globalThis) {
     saving=call('save',{text:bom+text.replace(/\n/g,eol),path,version}).then(result=>{
       if(!stillCurrent())return true
       const dirty=state.text!==text
-      set({dirty,version:result.version,saveError:null,status:dirty?'未保存':'已保存'})
+      set({dirty,...result.binding,version:result.version,saveError:null,status:dirty?'未保存':'已保存'})
       if(!dirty){clearStash(activeDraft);activeDraft=null}
       else flushStash()
       return true
@@ -354,7 +358,7 @@ export function createEditor(sessionId, env=globalThis) {
     }
     set({text,review:false,mark,historyNotice,selected:false,dirty:true,status:'未保存',canUndo:cursor>0,canRedo:cursor<history.length})
     clearTimeout(timer)
-    if(!env.host && !state.nativeConflict)timer=setTimeout(save,600)
+    if(!env.host && !state.nativeConflict && !(state.fresh&&untitled(state.path)))timer=setTimeout(save,600)
   }
   async function applyHistory(action) {
     const undo=action==='undo'
@@ -657,7 +661,7 @@ export function createEditor(sessionId, env=globalThis) {
   }
   async function refresh() {
     const previous=state
-    if(previous.busy || previous.dirty || previous.composing || saving || !previous.path) return
+    if(previous.fresh || previous.busy || previous.dirty || previous.composing || saving || !previous.path) return
     try {
       const result=await call('read',{path:previous.path})
       if(state!==previous || (result.version===previous.version && !previous.nativeConflict)) return
@@ -743,7 +747,7 @@ export function createEditor(sessionId, env=globalThis) {
       set({canUndo:cursor>0,canRedo:cursor<history.length})
     }
   }:{}
-  return {...archive,receive,reveal:()=>!!view?.visible() && view.reveal(state),visible:()=>!!view?.visible(),restore,refresh,recoverStash,discardStash,flushStash,close,call,run,quote,open,save,
+  return {...archive,pause:()=>clearTimeout(timer),resumeSave:()=>{clearTimeout(timer);timer=setTimeout(save,600)},receive,reveal:()=>!!view?.visible() && view.reveal(state),visible:()=>!!view?.visible(),restore,refresh,recoverStash,discardStash,flushStash,close,call,run,quote,open,save,
     manual,select,set,bind,epoch:()=>epoch,
     history:action=>run({action}),
     snapshot:()=>state,subscribe:fn=>{listeners.add(fn);return ()=>listeners.delete(fn)}}

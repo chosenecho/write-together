@@ -1,5 +1,5 @@
 import {connect,replica} from './replica.mjs'
-import {createEditor,mapSelection} from './editor.mjs'
+import {createEditor,mapSelection,untitled} from './editor.mjs'
 import * as WritingMarkdown from './markdown/editor.mjs'
 
 export function createClient(require, makeEditor=createEditor, window=globalThis.window,remote) {
@@ -14,11 +14,13 @@ export function createClient(require, makeEditor=createEditor, window=globalThis
   // Menu has no label prop. Its portaled list mounts after positioning.
   function labelMenu(node){node?.closest('[role="menu"]')?.setAttribute('aria-label',menuLabel)}
   const menuItems=Menu&&actions.map(action=>({...action,label:h('span',{ref:labelMenu},action.label)}))
-  let ready
+  let ready,windowId
   const editors=new Map()
-  function editor(sessionId) {
-    if(!editors.has(sessionId)) editors.set(sessionId,remote?replica(sessionId,ready,window):makeEditor(sessionId))
-    return editors.get(sessionId)
+  const bookKey=(sid,id)=>id?JSON.stringify([sid,id]):sid
+  function editor(sessionId,id) {
+    const k=bookKey(sessionId,id)
+    if(!editors.has(k)) editors.set(k,remote?replica(sessionId,ready,window,id,windowId):makeEditor(sessionId))
+    return editors.get(k)
   }
   const icon=({size=22,className})=>h('svg',{width:size,height:size,viewBox:'0 0 24 24',fill:'none',stroke:'currentColor',strokeWidth:1.7,strokeLinecap:'round',strokeLinejoin:'round',className,'aria-hidden':true},h('path',{d:'M12 19h7 M16.5 3.5l4 4L9 19l-5 1 1-5z M14.5 5.5l4 4'}))
   const row={display:'flex',alignItems:'center',gap:8,flexWrap:'wrap'}
@@ -28,12 +30,16 @@ export function createClient(require, makeEditor=createEditor, window=globalThis
     return h('div',{ref:anchor,className:'ka-writing-quote',style:{position:'absolute',zIndex:2,visibility:'hidden'}},
       h('button',{type:'button',className:'ka-writing-quote-action',disabled,'aria-label':'引用文本',onPointerDown:e=>e.preventDefault(),onClick},'引用文本'))
   }
-  function Toolbar({m,s}) {
+  function Toolbar({m,s,page}) {
     const [panel,setPanel]=useState(null),[path,setPath]=useState(''),[error,setError]=useState('')
     const trigger=useRef(null),field=useRef(null),returnFocus=useRef(null)
-    const locked=s.busy||s.composing
+    const locked=s.busy||s.composing||page?.busy
+    const commands=page?[
+      ...actions.slice(0,2),{id:'rename',label:'重命名'},
+      ...(!s.fresh?[actions[2]]:[])
+    ].map(a=>({...a,label:h('span',{ref:labelMenu},a.label)})):menuItems
     const defaultCopy=()=>s.path.replace(/(\.[^.]+)$/,'-副本$1')
-    const openPanel=(kind,button)=>{returnFocus.current=button??trigger.current;setError('');setPath(kind==='copy'?defaultCopy():'');setPanel(kind)}
+    const openPanel=(kind,button)=>{if(page){setPanel(null);void page.act(kind);return}returnFocus.current=button??trigger.current;setError('');setPath(kind==='copy'?defaultCopy():'');setPanel(kind)}
     const closePanel=()=>{setPanel(null);setTimeout(()=>(returnFocus.current??trigger.current)?.focus(),0)}
     useLayoutEffect(()=>{if(!Modal&&panel&&panel!=='menu')field.current?.focus()},[panel])
     useEffect(()=>{
@@ -112,10 +118,10 @@ export function createClient(require, makeEditor=createEditor, window=globalThis
         item('排版','M4 5h16M4 12h16M4 19h10',()=>m.set({source:false}),locked,'显示排版',undefined,!s.source),
         item('源码','M8 6l-6 6 6 6 M16 6l6 6-6 6 M14 4l-4 16',()=>m.set({source:true}),locked,'查看 Markdown 源码',undefined,!!s.source)),
       h('div',{style:{display:'flex'}},
-        item('保存','M5 3h12l4 4v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2 M8 3v6h8V3 M7 21v-8h10v8',m.save,locked||!s.dirty||s.nativeConflict,'保存 (Ctrl / ⌘ + S)'),
-        item('另存副本','M8 8h13v13H8z M16 5V3H3v13h2 M11 14.5h7 M14.5 11v7',
+        item('保存','M5 3h12l4 4v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2 M8 3v6h8V3 M7 21v-8h10v8',()=>page?page.save():m.save(),locked||(!s.dirty&&!s.fresh&&!untitled(s.path))||s.nativeConflict,'保存 (Ctrl / ⌘ + S)'),
+        page?item('打开文稿','M3 18V5h7l2 3h9v3 M3 19l3-8h16l-3 8z',()=>page.act('read'),locked):item('另存副本','M8 8h13v13H8z M16 5V3H3v13h2 M11 14.5h7 M14.5 11v7',
           event=>openPanel('copy',event.currentTarget),locked||s.saving,'另存并打开副本'),
-        Menu?h(Menu,{open:panel==='menu',anchor:more,items:menuItems,portal:true,align:'end',autoFocus:true,
+        Menu?h(Menu,{open:panel==='menu',anchor:more,items:commands,portal:true,align:'end',autoFocus:true,
           onSelect:id=>openPanel(id),onClose:()=>setPanel(null),returnFocus:()=>trigger.current}):more),
       !Menu&&panel==='menu'&&h('div',{role:'menu','aria-label':menuLabel,style:overlay},
         actions.map(({id,label})=>h(Button,{key:id,type:'button',role:'menuitem',onClick:()=>openPanel(id)},label))),
@@ -149,7 +155,7 @@ export function createClient(require, makeEditor=createEditor, window=globalThis
       s.selected&&h(QuoteAction,{anchor:tip,disabled:s.busy||s.composing,
         onClick:()=>api.current.quote(inputActions)}))
   }
-  function DraftList({model,busy}) {
+  function DraftList({model,busy,choose}) {
     const [paths,setPaths]=useState(null)
     useEffect(()=>{
       let active=true
@@ -166,16 +172,15 @@ export function createClient(require, makeEditor=createEditor, window=globalThis
       h('div',null,paths.map(path=>{
         const split=path.lastIndexOf('/')+1
         return h('button',{key:path,type:'button',title:path,disabled:busy,
-          onClick:()=>void model.open('read',path)},
+          onClick:()=>choose?choose(path):void model.open('read',path)},
           h('span',null,path.slice(split)),split>0&&h('small',null,path.slice(0,split)))
       })))
   }
-  function Body({sessionId,inputActions}) {
-    const m=editor(sessionId)
+  function Body({sessionId,inputActions,m=editor(sessionId),page}) {
     const s=useSyncExternalStore(m.subscribe,m.snapshot)
     const [initialPath,setInitialPath]=useState('')
     const markdown=/\.md$/i.test(s.path)
-    const documentKey=JSON.stringify([sessionId,s.path,s.historyGeneration])
+    const documentKey=JSON.stringify([sessionId,page?.id||s.path,s.historyGeneration])
     const hand=useRef(null)
     useLayoutEffect(()=>{
       hand.current=s.path&&!markdown?WritingMarkdown.plainHistory(s.text):null
@@ -269,7 +274,7 @@ export function createClient(require, makeEditor=createEditor, window=globalThis
       ro.observe(area.current)
       return ()=>ro.disconnect()
     },[documentKey,s.mark,s.selected])
-    useEffect(()=>{void m.restore();return ()=>{if(!m.snapshot().review)void m.save()}},[m])
+    useEffect(()=>{void m.restore();return ()=>{if(m.snapshot().dirty&&!m.snapshot().review)void m.save()}},[m])
     const paper={width:'100%',boxSizing:'border-box',border:0,padding:'8px 4px',margin:0,fontFamily:'inherit',
       fontSize:16,lineHeight:'30px',letterSpacing:'normal',whiteSpace:'pre-wrap',overflowWrap:'anywhere',tabSize:4}
     const r=s.mark
@@ -308,7 +313,12 @@ export function createClient(require, makeEditor=createEditor, window=globalThis
 .kw-recovery span{flex:1 1 180px}
 .kw-recovery button{border:1px solid var(--dsw-alias-border-l2);padding:4px 9px}
 `),
-      s.path&&h(Toolbar,{m,s}),
+      s.path&&h(Toolbar,{m,s,page}),
+      page?.error&&!page.modal&&!s.error&&h('div',{role:'alert'},page.error),
+      page&&s.pendingPath&&(s.fresh||s.path!==s.pendingPath)&&h('div',{role:'alert',className:'kw-recovery'},
+        h('span',null,'请核对 '+(s.path===s.pendingPath?s.path:s.path+' 和 '+s.pendingPath)+'，不会自动删除文件。'),
+        h(Button,{disabled:page.busy,onClick:()=>page.choose(s.pendingPath)},'查看目标'),
+        h(Button,{disabled:page.busy,onClick:()=>page.act('acknowledge',{destination:s.pendingPath})},'已核对，保留原稿')),
       s.path&&(s.recoveryConflict||s.nativeConflict)&&h('div',{
         className:'kw-recovery','aria-label':'草稿恢复',role:s.nativeConflict?'alert':'region'},
         h('span',null,s.nativeConflict?s.status:'发现本地草稿，正式文件保持不变。'),
@@ -317,10 +327,10 @@ export function createClient(require, makeEditor=createEditor, window=globalThis
         !s.nativeConflict&&s.recoveryConflict&&h('select',{'aria-label':'选择暂存',style:{maxWidth:'100%',color:'inherit',background:'inherit'},
           value:s.recoveryConflict.key,onChange:e=>m.set({recoveryConflict:s.drafts.find(d=>d.key===e.target.value)})},
           s.drafts.map((d,i)=>h('option',{key:d.key,value:d.key},(i+1)+' · '+new Date(d.updatedAt).toLocaleString()+' · '+(Array.from(d.text.slice(0,36)).slice(0,16).join('')||'空稿')))),
-        !s.nativeConflict&&s.recoveryConflict&&h('button',{type:'button',onClick:()=>m.recoverStash(true)},'另存暂存'),
+        !s.nativeConflict&&s.recoveryConflict&&h('button',{type:'button',onClick:()=>page?page.act('rescue'):m.recoverStash(true)},'另存暂存'),
         !s.nativeConflict&&s.recoveryConflict&&h('button',{type:'button',onClick:()=>m.recoverStash(false)},'恢复暂存'),
         !s.nativeConflict&&s.recoveryConflict&&h('button',{type:'button',onClick:()=>m.discardStash()},'丢弃'),
-        s.nativeConflict&&h('button',{type:'button','aria-label':'另存当前稿',onClick:()=>void m.open('copy',s.path.replace(/(\.[^.]+)$/,'-副本$1'))},'另存当前稿')),
+        s.nativeConflict&&h('button',{type:'button','aria-label':'另存当前稿',onClick:()=>page?page.act('rescueCurrent'):void m.open('copy',s.path.replace(/(\.[^.]+)$/,'-副本$1'))},'另存当前稿')),
       markdown?h(MarkdownBody,{key:documentKey,m,s,inputActions}):s.path?h('div',{style:{flex:1,minHeight:0,position:'relative',overflow:'hidden'}},
         h('div',{ref:mirror,'aria-hidden':true,style:{...paper,position:'absolute',pointerEvents:'none',color:'transparent'}},
           r&&s.text.slice(0,r.start),r&&h('mark',{ref:mark,style:{background:'light-dark(rgba(232,175,30,.30),rgba(246,193,64,.24))',color:'transparent',borderRadius:3}},
@@ -355,49 +365,344 @@ export function createClient(require, makeEditor=createEditor, window=globalThis
               m.manual(text)
             }
           },
-          placeholder:'从这里开始写…',style:{...paper,position:'relative',height:'100%',resize:'none',
+          placeholder:s.fresh?'从这里开始写，或告诉 AI 你想写什么':'从这里开始写…',style:{...paper,position:'relative',height:'100%',resize:'none',
             background:'transparent',color:'inherit',outline:'none'}}),
         s.selected&&h(QuoteAction,{anchor:bubble,disabled:s.busy||s.composing,
           onClick:()=>m.quote(area.current,inputActions)})):
+        page?h('div',{className:'kw-start'},
+          h('p',{role:s.error?'alert':'status'},s.error?s.status:'正在载入文稿…'),
+          s.error&&h(Button,{onClick:()=>page.pick(true)},'重新选择文稿')):
         h('div',{className:'kw-start'},
           h(icon,{size:34}),h('h2',null,'开始写作'),
           h('p',null,'告诉 AI 你想写什么。'),
-          h(DraftList,{key:sessionId,model:m,busy:s.busy}),
+          h(DraftList,{key:sessionId,model:m,busy:s.busy,choose:page?.choose}),
           h('label',null,'工作区路径',h(Input,{className:'kw-path',value:initialPath,onChange:e=>setInitialPath(e.target.value),placeholder:'例如 初稿.md','aria-label':'文稿路径','aria-invalid':!!s.error,'aria-describedby':s.error?'kw-error-'+sessionId:undefined})),
           s.error&&h('p',{id:'kw-error-'+sessionId,role:'alert',style:{color:'var(--dsw-alias-state-error-primary)',textAlign:'left',fontSize:13}},s.status),
           h('div',{className:'kw-actions'},
-            h(Button,{type:'button',disabled:s.busy||!initialPath.trim(),onClick:()=>void m.open('read',initialPath.trim())},'打开文稿'),
+            h(Button,{type:'button',disabled:s.busy||!initialPath.trim(),onClick:()=>page?page.choose(initialPath.trim()):void m.open('read',initialPath.trim())},'打开文稿'),
             h(Button,{type:'button',...primary,disabled:s.busy||!initialPath.trim(),onClick:()=>void m.open('create',initialPath.trim())},'新建文稿'))),
       h('footer',{style:{...row,fontSize:12,color:'var(--dsw-alias-label-secondary,inherit)',justifyContent:'space-between'}},
         h('span',{id:s.path?'kw-error-'+sessionId:undefined,role:s.error&&s.path?'alert':'status',style:s.error?{color:'var(--dsw-alias-state-error-primary)'}:undefined},!s.path&&s.error?'':s.status,s.quoteError?' · '+s.quoteError:'',s.historyNotice&&!s.error?' · '+s.historyNotice:'',s.stashUnavailable?' · 本地暂存不可用':''),
+        page&&s.fresh&&untitled(s.path)&&!s.pendingPath&&h('button',{type:'button',disabled:s.busy||s.composing,onClick:page.save,style:{color:'var(--dsw-alias-accent-primary,inherit)',textDecoration:'underline'}},'命名并保存'),
         s.path&&h('span',null,Array.from(s.text.replace(/\s/g,'')).length+' 字')))
   }
   return {inject:['slots','sidebarRightTabs','sidebarRight','remote'],apply(ctx) {
-    if(remote)ready=connect(ctx,remote)
+    if(remote){windowId=crypto.randomUUID();ready=connect(ctx,remote)}
     const key='dsh-writing',kind='writing'
-    const show=sid=>ctx.sidebarRight.openTabIn(sid,kind)
+    const side=ctx.sidebarRight
+    const show=sid=>side.openTabIn(sid,kind)
 
-    ctx.effect(()=>ctx.sidebarRightTabs.register({id:key,kind,title:()=> '写作',keepMounted:true,
+    ctx.effect(()=>ctx.sidebarRightTabs.register({id:key,kind,multiple:true,title:()=> '写作',keepMounted:true,
       guide:[{id:'writing',order:40,title:()=> '写作',description:()=> '打开写作编辑器，继续当前文稿',icon}]}))
-    ctx.effect(()=>ctx.sidebarRight.registerCloseHandler(kind,sid=>{
+    ctx.effect(()=>ctx.sidebarRight.registerCloseHandler(kind,(sid,tab)=>{
+      if(remote && tab)return closePage(sid,tab)
       const previous=new Set(ctx.sidebarRight.tabsIn(sid).map(t=>t.id))
       void editors.get(sid)?.close(()=>{
         if(!ctx.sidebarRight.tabsIn(sid).some(t=>t.kind!==kind&&!previous.has(t.id)))return show(sid)
       })
     }))
+    const bindings=new Map(),listeners=new Set()
+    const label=(sid,tab)=>'writing:tab:'+JSON.stringify([sid,tab.contentId])
+    const tabs=sid=>side.tabsIn(sid).filter(t=>t.kind===kind)
+    let tick=0
+    function changed(){tick++;for(const fn of listeners)fn()}
+    function subscribe(fn){listeners.add(fn);return ()=>listeners.delete(fn)}
+    function binding(sid,tab){
+      const k=label(sid,tab)
+      if(!bindings.has(k)){
+        let id=tab.navigation?.params?.writing
+        try{id=window.localStorage.getItem(k)??id}catch{}
+        bindings.set(k,id||'')
+      }
+      return bindings.get(k)
+    }
+    const find=(sid,id)=>tabs(sid).find(t=>binding(sid,t)===id)
+    function assign(sid,tab,id){
+      const k=label(sid,tab)
+      bindings.set(k,id)
+      try{window.localStorage.setItem(k,id)}catch{}
+      changed()
+    }
+    function activate(sid,id,origin){
+      const other=find(sid,id)
+      if(other){
+        if(origin && origin.id!==other.id && !binding(sid,origin))origin.actions.close()
+        if(!side.isExpanded())side.toggleExpanded()
+        side.focus(other.id)
+      }else if(origin && !binding(sid,origin))assign(sid,origin,id)
+      else side.openTabIn(sid,kind,{params:{writing:id}})
+    }
+    function dismiss(sid,id){
+      const tab=find(sid,id)
+      if(tab)return side.hide(tab.id)
+    }
+    function closePage(sid,tab){
+      const id=binding(sid,tab)
+      bindings.delete(label(sid,tab))
+      changed()
+      if(!id)return
+      if(focusBySession.get(sid)===id)focusBySession.delete(sid)
+      const key=bookKey(sid,id==='legacy'?undefined:id),m=editors.get(key)
+      void m?.close(()=>activate(sid,id)).then(hidden=>{
+        if(id!=='legacy'&&!find(sid,id)&&(hidden===true||!m.snapshot().dirty))editors.delete(key)
+      })
+    }
+    function usePage(props){
+      const {tab}=props.useTabInfo(),sid=props.sessionId
+      useSyncExternalStore(subscribe,()=>tick)
+      const id=binding(sid,tab)
+      const m=editor(sid,id==='legacy'?undefined:id||undefined)
+      return {sid,tab,id,m}
+    }
+    function Title(props){
+      const {m,id,sid}=usePage(props)
+      const state=useSyncExternalStore(m.subscribe,m.snapshot)
+      const [info,setInfo]=useState(null)
+      useEffect(()=>{
+        if(!id||state.path)return
+        let live=true
+        m.rpc('directory').then(r=>{if(live)setInfo(r.documents.find(d=>d.id===id))}).catch(()=>{})
+        return ()=>{live=false}
+      },[sid,id,state.path])
+      const {path,dirty,error}=state.path?state:info??state
+      return h('span',{'data-writing-title':id,title:id?path:'写作'},id&&path?
+        (error?'⚠ ':dirty?'● ':'')+path.split(/[\\/]/).slice(-2).join('/'):'写作')
+    }
+    function Picker({page,m}){
+      const [query,search]=useState(''),[catalog,set]=useState(null),[version,reload]=useState(0)
+      const [cursor,move]=useState(0),[limit,more]=useState(80)
+      const origin=useSyncExternalStore(m.subscribe,m.snapshot)
+      useEffect(()=>{
+        let live=true
+        Promise.all([m.rpc('catalog'),m.rpc('directory')]).then(([data,{documents}])=>{
+          if(live)set({...data,documents})
+        },()=>{if(live)set(false)})
+        return ()=>{live=false}
+      },[version])
+      const docs=catalog?.documents??[]
+      const paths=catalog?.paths??[]
+      const items=paths.map(path=>({path,id:docs.find(d=>!d.fresh&&d.path===path)?.id}))
+      items.push(...docs.filter(d=>d.fresh&&d.dirty||d.pending&&!paths.includes(d.path)).map(d=>({...d,recovery:true})))
+      const shown=items.filter(d=>d.path.toLowerCase().includes(query.toLowerCase()))
+        .map(d=>({...d,opened:!!d.id&&!!find(page.sid,d.id)}))
+        .sort((a,b)=>Number(!!b.recovery)-Number(!!a.recovery)||Number(b.opened)-Number(a.opened)||
+          a.path.split('/').pop().localeCompare(b.path.split('/').pop(),'zh',{numeric:true})||a.path.localeCompare(b.path))
+      const select=d=>d&&page.choose(d.path,d.recovery?d.id:undefined)
+      const button=(name,fn,extra={})=>h(Button,{type:'button',onClick:fn,...extra},name)
+      const filter=q=>{search(q);move(0);more(80)}
+      return h('section',{className:'kw-pane kw-library','aria-label':'选择文稿',onKeyDown:e=>{
+        if(e.nativeEvent.isComposing)return
+        if(e.key==='Escape'){e.stopPropagation();if(query)filter('');else if(page.id)page.back()}
+      }},
+        h('style',null,`
+          .kw-library{display:flex;flex-direction:column;box-sizing:border-box;padding:16px;height:100%;gap:12px;font-size:14px;color:var(--dsw-alias-label-primary);background:var(--dsw-alias-bg-base)}
+          .kw-library h2{font-size:17px;margin:0}.kw-library input{width:100%;box-sizing:border-box;border:1px solid var(--dsw-alias-border-l2,#8886);border-radius:9px;background:var(--dsw-alias-bg-layer-1,Canvas);padding:9px 10px;color:inherit;font:inherit}
+          .kw-library button{cursor:pointer;color:inherit;border:0;border-radius:8px;padding:7px;background:transparent;font:inherit}
+          .kw-library .kw-primary{background:var(--dsw-alias-button-primary-fill);color:var(--dsw-alias-label-primary-inverted);padding:8px 13px}
+          .kw-library .kw-drafts{flex:1;min-height:0;overflow:auto;text-align:left;margin:0}
+          .kw-library .kw-drafts button{display:flex;width:100%;justify-content:space-between;align-items:center;text-align:left;padding:10px;gap:6px}
+          .kw-library button:not(.kw-primary):hover,.kw-library button[data-current=true]{background:var(--dsw-alias-interactive-bg-hover,#8882)}
+          .kw-library small{display:block;color:var(--dsw-alias-label-secondary);font-size:12px;margin-top:4px;max-width:100%;overflow-wrap:anywhere;white-space:normal}
+          .kw-library button span{overflow-wrap:anywhere;white-space:normal}
+        `),
+        h('div',{style:row},page.id&&button('← 返回 '+origin.path.split(/[\\/]/).slice(-2).join('/'),page.back),
+          h('div',{style:{marginLeft:'auto'}},button('新建文稿',()=>page.act('create'),{...primary,disabled:page.busy}))),
+        page.id&&origin.error&&h('small',{role:'alert'},origin.status),
+        h('div',{style:{...row,justifyContent:'space-between'}},h('h2',null,'工作区文稿'),button('刷新',()=>reload(version+1))),
+        h('input',{'aria-label':'搜索文稿',placeholder:'搜索文稿名或文件夹',value:query,autoFocus:true,onChange:e=>filter(e.target.value),
+          onKeyDown:e=>{
+            if(e.nativeEvent.isComposing)return
+            if(e.key==='Enter')select(shown[cursor])
+            if(['ArrowUp','ArrowDown'].includes(e.key)){
+              e.preventDefault()
+              const n=Math.max(0,Math.min(shown.length-1,cursor+(e.key==='ArrowUp'?-1:1)))
+              move(n);more(Math.max(limit,n+1))
+              const el=e.currentTarget
+              requestAnimationFrame(()=>el.parentNode?.querySelector('[data-current=true]')?.scrollIntoView({block:'nearest'}))
+            }
+          }}),
+        page.error&&h('div',{role:'alert'},page.error),
+        (catalog===false||catalog?.partial)&&h('div',{role:'alert'},catalog?'部分文件夹无法读取':'无法读取工作区',button('重试',()=>reload(version+1))),
+        catalog===null?'正在查找文稿…':catalog&&!shown.length?query?h('div',null,'找不到匹配的文稿。',button('清空搜索',()=>filter(''))):'这里还没有 Markdown 或纯文本文稿。':null,
+        h('div',{className:'kw-drafts'},shown.slice(0,limit).map((d,i)=>{
+          const parts=d.path.split('/'),name=parts.pop()
+          return h('button',{key:d.id||d.path,type:'button',title:d.path,disabled:page.busy,'data-current':cursor===i,onClick:()=>select(d)},
+            h('span',null,name,h('small',null,parts.join(' / ')||'工作区根目录')),h('small',null,d.recovery?'待恢复':d.opened?'已打开':''))
+        }),shown.length>limit&&button('显示更多',()=>more(limit+80))))
+    }
+    function NameDialog({page,m,kind}){
+      const s=m.snapshot(),saving=kind==='name'
+      const leaf=s.path.split(/[\\/]/).pop()
+      const suggestion=/^#\s+(.+)$/m.exec(s.text)?.[1].trim().replace(/[<>:"/\\|?*]/g,'').slice(0,80)
+      const [name,type]=useState(untitled(leaf)?suggestion||'':leaf.replace(/\.(md|txt)$/i,''))
+      const field=useRef(null)
+      useEffect(()=>{
+        const timer=setTimeout(()=>{field.current?.focus();field.current?.select()},60)
+        return ()=>clearTimeout(timer)
+      },[])
+      const disabled=page.busy||!name.trim()||untitled(name)
+      const submit=()=>{if(!disabled)page.act(kind,{name:name.trim()})}
+      const available=page.error?.match(/可用名称 (.+)$/)?.[1]
+      const update=value=>{type(value);page.clearError()}
+      const cancel=()=>{if(!page.busy)page.options(null)}
+      const footer=h('div',{style:row},h(Button,{disabled:page.busy,onClick:cancel},'取消'),
+        h(Button,{...primary,disabled,onClick:submit},saving?'保存':'确认'))
+      return h(Modal,{open:true,title:saving?'给文稿起个名字':'重命名',closeLabel:'关闭',onClose:cancel,footer},
+        h('div',{style:{display:'grid',gap:10,minWidth:0,fontSize:14}},
+          h('label',{style:{display:'grid',gap:7}},'文稿名称',
+            h(Input,{ref:field,'aria-label':'文稿名称',placeholder:'例如 春天的第一场雨',value:name,onChange:e=>update(e.target.value),
+              onKeyDown:e=>{if(e.key==='Enter'&&!e.nativeEvent.isComposing){e.preventDefault();submit()}}})),
+          s.fresh&&h('small',{style:{color:'var(--dsw-alias-label-secondary)'}},'默认保存为 Markdown，名称以 .txt 结尾可保存为纯文本。'),
+          suggestion&&name!==suggestion&&h(Button,{onClick:()=>update(suggestion)},'使用标题「'+suggestion+'」'),
+          (page.error||untitled(name))&&h('div',{role:'alert',style:{color:'var(--dsw-alias-state-error-primary,#b84830)'}},page.error||'请换一个具体的名称'),
+          available&&h(Button,{onClick:()=>update(available)},'使用建议名称')))
+    }
+    function Page(props){
+      const {sid,tab,id,m}=usePage(props)
+      const [picking,pick]=useState(false)
+      const firstFocus=useRef(null)
+      useEffect(()=>{
+        if(!id||!tab.visible||picking||firstFocus.current===id)return
+        function focusBlank(){
+          if(!m.snapshot().fresh||firstFocus.current===id)return
+          firstFocus.current=id
+          requestAnimationFrame(()=>container.current?.querySelector('.cm-content,textarea')?.focus({preventScroll:true}))
+        }
+        focusBlank()
+        return m.subscribe(focusBlank)
+      },[id,m,tab.visible,picking])
+      useLayoutEffect(()=>{
+        if(tab.visible)focus(sid,id)
+        if(id)m.expose(tab.visible&&!picking)
+      },[sid,id,tab.visible,picking])
+      useEffect(()=>{
+        let previous=m.snapshot().path
+        return m.subscribe(()=>{
+          if(previous!==m.snapshot().path){previous=m.snapshot().path;changed()}
+        })
+      },[m])
+      useEffect(()=>{
+        if(!id){
+          // Only a single, unbound 0.4.0 tab can adopt the old session row.
+          let live=true
+          if(tabs(sid).length===1)m.rpc('snapshot').then(r=>{
+            if(live && !binding(sid,tab) && r.state.path && !r.hidden && tabs(sid).length===1)assign(sid,tab,'legacy')
+          }).catch(()=>{})
+          return ()=>{live=false}
+        }
+        assign(sid,tab,id)
+        if(id!=='legacy')return m.watch(()=>activate(sid,id),()=>dismiss(sid,id))
+      },[sid,id,tab.contentId])
+      const [modal,setModal]=useState(null),[error,fail]=useState(''),[busy,lock]=useState(false)
+      const serial=useRef(0),running=useRef(false),container=useRef(null)
+      const options=value=>{fail('');setModal(value)}
+      const pickPage=value=>{serial.current++;fail('');pick(value)}
+      const back=()=>{
+        pickPage(false)
+        requestAnimationFrame(()=>container.current?.querySelector('.cm-content, textarea')?.focus({preventScroll:true}))
+      }
+      async function act(kind,opts={}){
+        if(running.current)return
+        if(kind==='read'){pickPage(true);return}
+        if((kind==='name'||kind==='rename')&&!opts.name){options(kind);return}
+        const n=++serial.current
+        const current=()=>serial.current===n && tabs(sid).some(t=>t.id===tab.id)&&binding(sid,tab)===id
+        running.current=true
+        lock(true);fail('')
+        try{
+          let target
+          if(kind==='readPath')target=opts.id??(await m.rpc('openDocument',{path:opts.path})).documentId??'legacy'
+          else if(kind==='create')target=(await m.rpc('newDraft')).documentId
+          else if(kind==='rescue'||kind==='rescueCurrent'){
+            const {recoveryConflict:stash,text,path}=m.snapshot()
+            const copy=await m.rpc('rescue',{path,text:kind==='rescue'?stash.text:text})
+            if(kind==='rescue'&&m.snapshot().recoveryConflict===stash)await m.discardStash()
+            target=copy.documentId
+          }
+          else if(kind==='acknowledge')await m.file(kind,opts)
+          else if(kind==='name'&&m.snapshot().fresh)await m.file('save',opts)
+          else if(kind==='rename'||kind==='name'){
+            const extension=m.snapshot().fresh?opts.name.match(/\.(md|txt)$/i)?.[0]:undefined
+            await m.file('rename',{...opts,extension})
+          }else if(kind==='copy')target=(await m.file('duplicate')).copyId
+          if(!current())return
+          setModal(null)
+          if(target){
+            pick(false)
+            activate(sid,target,tab)
+          }
+        }catch(e){if(current())fail(e.message)}
+        finally{running.current=false;lock(false)}
+      }
+      const save=()=>{
+        const s=m.snapshot()
+        if(!s.busy&&!s.composing&&!s.nativeConflict){
+          if(untitled(s.path))options('name')
+          else void m.save()
+        }
+      }
+      const page={id,sid,save,clearError:()=>fail(''),act,options,error,modal,busy,back,pick:pickPage,choose:(path,id)=>act('readPath',{path,id})}
+      return h('div',{ref:container,onKeyDownCapture:e=>{
+        if(id&&!picking&&!modal&&(e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='s'&&!e.altKey&&!e.shiftKey){
+          e.preventDefault();e.stopPropagation();if(!e.nativeEvent.isComposing)save()
+        }
+      },onFocusCapture:()=>focus(sid,id),onPointerDownCapture:()=>focus(sid,id),'data-writing':id,style:{height:'100%'}},
+        id&&h('div',{hidden:picking,style:{height:'100%'}},h(Body,{...props,key:id,m,page})),
+        (!id||picking)&&h(Picker,{page,m}),
+        modal&&h(NameDialog,{page,m,kind:modal}))
+    }
     function slot(name,attrs,component) {
       ctx.effect(()=>ctx.slots.inject(name,()=>ctx.slots.register({name,...attrs},component)))
     }
-    slot('sidebar.right.pane.tab',{key},Body)
-    slot('sidebar.right.pane.tab.title',{key},({sessionId})=>{
+    slot('sidebar.right.pane.tab',{key},remote?Page:Body)
+    slot('sidebar.right.pane.tab.title',{key},remote?Title:({sessionId})=>{
       const m=editor(sessionId)
       const {path}=useSyncExternalStore(m.subscribe,m.snapshot)
       return h('span',{title:path},path.split(/[\\/]/).pop()||'写作')
     })
+    const focusBySession=new Map()
+    function focus(sid,id){focusBySession.set(sid,id)}
+    // The input slot supplies send events only. Never mount a control in the composer.
+    function SubmissionObserver({sessionId:sid,useSession,useInput}){
+      const pending=useSession(s=>s.pendingSubmissions)
+      const phase=useInput(s=>s.phase)
+      const sent=useRef(new Set()),capture=useRef(null)
+      function snapshot(){
+        const ids=new Set(tabs(sid).map(t=>binding(sid,t)).filter(Boolean))
+        const active=focusBySession.get(sid)
+        const id=active===undefined&&ids.size===1?[...ids][0]:active
+        const targetId=ids.has(id)?id:null
+        const target=targetId&&editor(sid,targetId==='legacy'?undefined:targetId)
+        return {targetId,windowId,pristine:!!target?.snapshot().pristine,sentRevision:target?.revision()}
+      }
+      useLayoutEffect(()=>{
+        if(phase==='sending'&&capture.current?.sid!==sid)capture.current={sid,data:snapshot()}
+        for(const echo of pending??[]){
+          if(sent.current.has(echo.requestId))continue
+          sent.current.add(echo.requestId)
+          const data=capture.current?.sid===sid?capture.current.data:snapshot()
+          capture.current=null
+          void editor(sid).rpc('submitted',{...data,rpcId:echo.requestId}).catch(()=>{})
+        }
+        if(phase==='plain')capture.current=null
+      },[pending,phase,sid])
+      return null
+    }
+    async function showDocument(sid,id='legacy'){
+      activate(sid,id)
+      const m=editor(sid,id==='legacy'?undefined:id)
+      for(let i=0;i<55;i++){
+        if(m.visible())return true
+        await new Promise(resolve=>setTimeout(resolve,32))
+      }
+      return false
+    }
+    if(remote)slot('conversation.input.left',{id:key},SubmissionObserver)
     function Entry({sessionId,useSessionStatus}) {
       const running=useSessionStatus(status=>status.get(sessionId)?.running)
       useEffect(()=>{
         const m=editor(sessionId)
+        if(remote)return m.watch(id=>showDocument(sessionId,id),()=>dismiss(sessionId,'legacy'),()=>activate(sessionId,'legacy'))
         return m.watch?.(()=>show(sessionId),async()=>{
           for(const tab of ctx.sidebarRight.tabsIn(sessionId).filter(t=>t.kind===kind))
             await ctx.sidebarRight.closeIn(sessionId,tab.id)
@@ -413,6 +718,10 @@ export function createClient(require, makeEditor=createEditor, window=globalThis
     slot('sidebar.right.tab.document.actions',{id:key},({sessionId,absolutePath})=>
       /\.(md|txt)$/i.test(absolutePath)?h('button',{type:'button','aria-label':'编辑',onClick:async()=>{
         const m=editor(sessionId)
+        if(remote){
+          const r=await m.rpc('openDocument',{path:absolutePath})
+          return activate(sessionId,r.documentId??'legacy')
+        }
         await m.run({action:'open',path:absolutePath},()=>show(sessionId))
       }},'编辑'):null)
     const warn=e=>{

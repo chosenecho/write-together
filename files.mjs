@@ -1,11 +1,20 @@
 const limit = 1024 * 1024
 const manuscript = /\.(md|txt)$/i
 
-async function listDrafts(fs, root) {
+async function listDrafts(fs, root, detailed) {
   const paths = [], signal = AbortSignal.timeout(9000)
+  const seen=new Set(),directories=['']
+  let partial=false
   const folders = [{target:root, prefix:''}]
   for (const {target,prefix} of folders) {
-    for (const entry of await fs.listDir(target,signal)) {
+    const key=target.targetKey??fs.processPath(target)
+    if(seen.has(key))continue
+    seen.add(key)
+    let entries
+    try{entries=await fs.listDir(target,signal)}
+    catch(e){if(!prefix||!detailed)throw e;partial=true;continue}
+    if(prefix)directories.push(prefix.slice(0,-1))
+    for (const entry of entries) {
       const {name,type,target:child,size} = entry
       if (name.startsWith('.') || /[\x00-\x1f:\/\\]/.test(name) || !fs.contains(root,child)) continue
       if (type === 'directory' && name !== 'node_modules') {
@@ -15,13 +24,13 @@ async function listDrafts(fs, root) {
       }
     }
   }
-  return {paths}
+  return detailed?{paths,directories,partial}:{paths}
 }
 
 export async function document(ctx, {sessionId, action, path, text, version, signal}) {
   const scope = await ctx.workspaceFiles.scopeOf(sessionId)
   if (!scope) throw Error('scope')
-  if (action === 'list') return listDrafts(ctx.fs,await ctx.fs.resolve(scope.workspaceRoot))
+  if (action === 'list'||action==='catalog') return listDrafts(ctx.fs,await ctx.fs.resolve(scope.workspaceRoot),action==='catalog')
   if (typeof path !== 'string' || !manuscript.test(path) ||
       /[\x00-\x1f:]/.test(path.replace(/^[a-z]:[\\/]/i, '/')) ||
       path.split(/[\\/]/).includes('..')) throw Error('path')
@@ -56,4 +65,36 @@ export async function document(ctx, {sessionId, action, path, text, version, sig
   signal?.throwIfAborted()
   const saved = await fs.writeText(file,text,intent,signal,policy)
   return {version:saved.version,workspaceId:scope.workspaceRoot,filePath:fs.processPath(file)}
+}
+
+// DSH moveFile normalizes text. Publish the exact UTF-8 bytes and verify the new
+// version before asking the provider to remove only the observed old version.
+export async function renameFile(ctx,sessionId,path,destination,version){
+  const read=path=>document(ctx,{sessionId,action:'read',path})
+  const original=await read(path)
+  if(original.version!==version)throw Error('原稿版本已变化，请重新核对')
+  const saved=await document(ctx,{sessionId,action:'create',path:destination,text:original.text})
+  const copy=await read(destination)
+  if(copy.version!==saved.version || copy.text!==original.text)throw Error('新文件待核对，原稿未删除')
+  const {fs}=ctx,scope=await ctx.workspaceFiles.scopeOf(sessionId)
+  if(scope?.workspaceRoot!==original.workspaceId||copy.workspaceId!==original.workspaceId)throw Error('工作区已变更')
+  const file=await fs.resolve(path,{cwd:original.workspaceId})
+  const policy=ctx.get?.('sandboxPolicy'),session=policy&&ctx.sessions.get(sessionId)
+  if(policy&&!session)throw Error('会话不可用')
+  if(fs.processPath(file)!==original.filePath)throw Error('原稿位置已变化')
+  try{await fs.deleteFile(file,{version},undefined,policy?.resolve({session}))}catch{}
+  const remains=await fs.stat(file).catch(e=>{if(e.code!=='FS_NOT_FOUND')throw e})
+  if(remains)throw Error('新旧文件都在，请核对 '+path+' 和 '+destination)
+  if((await read(destination)).version!==saved.version)throw Error('改名结果待核对 '+destination)
+  return saved
+}
+
+export function namedPath(folder,name,extension){
+  if(typeof name!=='string'||typeof folder!=='string'||!/^\.(md|txt)$/i.test(extension)||
+     folder && folder.split('/').some(s=>!s||s.startsWith('.')||/[\\:\x00-\x1f]/.test(s)))throw Error('请选择工作区文件夹')
+  let base=name.trim()
+  if(base.toLowerCase().endsWith(extension.toLowerCase()))base=base.slice(0,-extension.length)
+  if(!base||base.startsWith('.')||/[. ]$|[<>:"/\\|?*\x00-\x1f]|\.(md|txt)$|^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(base))
+    throw Error('请输入有效的文稿名称，无需路径或重复后缀')
+  return (folder?folder+'/':'')+base+extension
 }

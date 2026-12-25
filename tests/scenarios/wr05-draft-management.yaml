@@ -26,20 +26,19 @@ steps:
   - do:
       - sequence:
           - {fill: {role: textbox, name: 写作正文}, value: 原稿保留-界面未保存}
-          - {click: {role: button, name: 另存副本}}
-          - {fill: {role: textbox, name: 副本文件名}, prefill: 原稿-副本.md, value: 界面未保存副本.md}
+          - {click: {role: button, name: 更多}}
           - {dirty_check: {path: 原稿.md, disk: 原稿保留}}
-          - {click: {role: button, name: 确认}}
+          - {click: {role: menuitem, name: 另存副本}}
     expect:
       no_save: [原稿.md]
       unchanged: [原稿.md]
       ui:
-        - {text: 界面未保存副本.md}
+        - {text: 原稿-副本.md}
         - {scope: footer, role: status, contains: 已保存}
         - {role: textbox, name: 写作正文, contains: 原稿保留-界面未保存}
       files:
         原稿.md: {equals: 原稿保留}
-        界面未保存副本.md: {equals: 原稿保留-界面未保存}
+        原稿-副本.md: {equals: 原稿保留-界面未保存}
 
   - do:
       - {wait: 900}
@@ -48,7 +47,7 @@ steps:
         - {role: textbox, name: 写作正文, contains: 原稿保留-界面未保存}
       files:
         原稿.md: {equals: 原稿保留}
-        界面未保存副本.md: {equals: 原稿保留-界面未保存}
+        原稿-副本.md: {equals: 原稿保留-界面未保存}
 
   - do:
       - {fill: {role: textbox, name: 写作正文}, value: 对话正文}
@@ -57,7 +56,7 @@ steps:
       ui:
         - {role: textbox, name: 写作正文, contains: 对话正文}
       files:
-        界面未保存副本.md: {equals: 对话正文}
+        原稿-副本.md: {equals: 对话正文}
 
   - say: 通过对话另存当前文稿为对话副本.md。
     script:
@@ -67,7 +66,7 @@ steps:
           description: Copy without overwriting
           workdir: "$WORKSPACE"
           command: >-
-            $ErrorActionPreference = 'Stop'; [System.IO.File]::Copy((Join-Path $PWD '界面未保存副本.md'), (Join-Path $PWD '对话副本.md'), $false); Write-Output 'COPY_OK'
+            $ErrorActionPreference = 'Stop'; [System.IO.File]::Copy((Join-Path $PWD '原稿-副本.md'), (Join-Path $PWD '对话副本.md'), $false); Write-Output 'COPY_OK'
       - {tool: writing_editor, args: {action: open, path: 对话副本.md}}
     expect:
       tools:
@@ -79,7 +78,7 @@ steps:
         - {scope: footer, role: status, contains: 已保存}
         - {role: textbox, name: 写作正文, contains: 对话正文}
       files:
-        界面未保存副本.md: {equals: 对话正文}
+        原稿-副本.md: {equals: 对话正文}
         对话副本.md: {equals: 对话正文}
 
   - say: 通过对话把当前已保存稿复制为已同步副本.md，再打开副本。
@@ -115,17 +114,16 @@ steps:
         已同步副本.md: {equals: 自动保存后正文}
 
   - do:
-      - {click: {role: button, name: 另存副本}}
-      - {fill: {role: textbox, name: 副本文件名}, prefill: 已同步副本-副本.md, value: 界面已保存副本.md}
-      - {click: {role: button, name: 确认}}
+      - {click: {role: button, name: 更多}}
+      - {click: {role: menuitem, name: 另存副本}}
     expect:
       ui:
-        - {text: 界面已保存副本.md}
+        - {text: 已同步副本-副本.md}
         - {scope: footer, role: status, contains: 已保存}
         - {role: textbox, name: 写作正文, contains: 自动保存后正文}
       files:
         已同步副本.md: {equals: 自动保存后正文}
-        界面已保存副本.md: {equals: 自动保存后正文}
+        已同步副本-副本.md: {equals: 自动保存后正文}
 
   - say: 再写一篇，保存为第二篇.md，正文只写“第二篇内容”，不要改动其他文稿。
     script:
@@ -138,7 +136,7 @@ steps:
       files:
         第二篇.md: {equals: 第二篇内容}
         原稿.md: {equals: 原稿保留}
-        界面已保存副本.md: {equals: 自动保存后正文}
+        已同步副本-副本.md: {equals: 自动保存后正文}
 
   - say: 回到原稿.md，不要修改它。
     script:
@@ -153,20 +151,21 @@ steps:
         第二篇.md: {equals: 第二篇内容}
 
   - do:
-      - {click: {role: button, name: 另存副本}}
-      - {fill: {role: textbox, name: 副本文件名}, prefill: 原稿-副本.md, value: 界面已保存副本.md}
+      - {click: {role: button, name: 更多}}
+      - {click: {role: menuitem, name: 重命名}}
+      - {fill: {role: textbox, name: 文稿名称}, prefill: 原稿, value: 已同步副本-副本.md}
       - {click: {role: button, name: 确认}}
     expect:
       ui:
-        - {scope: dialog, role: alert, contains: 文件已存在或版本已变化}
+        - {scope: dialog, role: alert, contains: 已有同名文稿}
         - {role: textbox, name: 写作正文, contains: 原稿保留}
-      unchanged: [原稿.md, 界面已保存副本.md]
+      unchanged: [原稿.md, 已同步副本-副本.md]
 
   - do:
       - {press: Escape}
     expect:
       ui:
-        - {role: dialog, name: 另存副本, state: hidden}
+        - {role: dialog, name: 重命名, state: hidden}
         - {role: textbox, name: 写作正文, contains: 原稿保留}
 
   - say: 把第一篇另存为收尾副本.md 并打开。
@@ -201,10 +200,10 @@ steps:
       files:
         收尾副本.md: {equals: 原稿保留}
         原稿.md: {equals: 原稿保留}
-        界面未保存副本.md: {equals: 对话正文}
+        原稿-副本.md: {equals: 对话正文}
         对话副本.md: {equals: 对话正文}
         已同步副本.md: {equals: 自动保存后正文}
-        界面已保存副本.md: {equals: 自动保存后正文}
+        已同步副本-副本.md: {equals: 自动保存后正文}
         第二篇.md: {equals: 第二篇内容}
   - say: 重新打开收尾副本.md，我要继续写。
     script:

@@ -34,7 +34,7 @@ function load(overrides = {}) {
 }
 
 test('apply 常驻注册唯一的 writing_editor、写作提示与视图上下文', () => {
-  assert.equal(plugin.name, 'dsh-writing')
+  assert.equal(plugin.name, 'dsh-writing-together')
   for (const service of ['typert','storageDomain', 'workspaceFiles', 'fs', 'workingDirectory', 'tools', 'sessions', 'agents', 'systemPrompt'])
     assert.ok(plugin.inject.includes(service), service)
 
@@ -43,9 +43,9 @@ test('apply 常驻注册唯一的 writing_editor、写作提示与视图上下�
   const tool = tools[0]
   assert.equal(tool.name, 'writing_editor')
   assert.equal(tool.host, 'independent')
-  assert.deepEqual(tool.parameters.action.enum, ['open', 'create', 'copy', 'state', 'reveal', 'undo', 'redo', 'close'])
+  assert.deepEqual(tool.parameters.action.enum, ['open', 'create', 'copy', 'save', 'state', 'reveal', 'undo', 'redo', 'close'])
   assert.equal(tool.parameters.action.required, true)
-  assert.deepEqual(Object.keys(tool.parameters).sort(), ['action', 'mode', 'occurrence', 'paragraph', 'path', 'query', 'target', 'text'])
+  assert.deepEqual(Object.keys(tool.parameters).sort(), ['action', 'document_id', 'mode', 'name', 'occurrence', 'paragraph', 'path', 'query', 'separate', 'target', 'text'])
   assert.match(tool.description, /without overwriting/)
   assert.match(tool.description, /one turn of AI edits/)
   assert.match(tool.description, /file_path/)
@@ -145,13 +145,14 @@ test('无页面创建、查询、另存、重发与关闭不需要客户端接�
   const {revision}=await rpc('snapshot')
   await rpc('edit',{revision,text:'手稿'})
   assert.equal((await run('state')).saved,false)
-  assert.equal((await run('copy',{path:'b.md'})).saved,true)
+  const copy=await run('copy',{path:'b.md'})
+  assert.equal(copy.saved,true)
   assert.equal(disk(),'底稿')
   assert.equal(disk('b.md'),'手稿')
-  const hidden=await run('reveal',{paragraph:1})
+  const hidden=await run('reveal',{paragraph:1,document_id:copy.document_id})
   assert.equal(hidden.success,false)
   assert.equal(hidden.displayOnly,true)
-  assert.equal((await run('close')).visible,false)
+  assert.equal((await run('close',{document_id:copy.document_id})).visible,false)
   assert.equal((await run('open',{path:'a.md'})).path,'a.md')
   assert.equal((await run('nativeBegin')).success,false)
 })
@@ -212,10 +213,11 @@ test('提交前取消不落盘，拒绝切稿后的旧操作',async()=>{
   assert.equal(disk(),undefined)
   await run('create',args)
   const {revision}=await rpc('snapshot')
-  const epoch=service.active.get('s').epoch
-  await run('create',{path:'b.md',text:'新稿'})
-  await assert.rejects(rpc('edit',{revision,text:'旧稿'}),{code:'FS_STALE_VERSION'})
-  assert.equal((await service.execute('s',{action:'nativeBegin',path:'a.md',epoch})).success,false)
+  const second=await run('create',{path:'b.md',text:'新稿'})
+  assert.ok(second.document_id)
+  await assert.rejects(rpc('edit',{documentId:second.document_id,revision,text:'旧稿'}),{code:'FS_STALE_VERSION'})
+  assert.equal((await service.execute('s',{action:'nativeBegin',documentId:second.document_id,path:'a.md'})).success,false)
+  assert.equal(disk(),'原文')
   assert.equal(disk('b.md'),'新稿')
 })
 

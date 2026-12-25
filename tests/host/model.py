@@ -54,7 +54,9 @@ def message_text(value):
 def has_quote(user, quote):
     # DSH serializes the selected lines as a Markdown block quote.
     quoted = '\n'.join('> ' + line for line in quote.split('\n'))
-    return user.startswith(quoted + '\n\n') or user.startswith(quote + '\n\n')
+    if user.startswith('> 《'):
+        user = re.sub(r'^> 《[^\n]+?》 · ', '> ', user, count=1)
+    return user.startswith(quoted + '\n> （写作引用，原文位置 ') or user.startswith(quoted + '\n> [写作引用 ') or user.startswith(quoted + '\n\n') or user.startswith(quote + '\n\n')
 
 
 class ModelServer:
