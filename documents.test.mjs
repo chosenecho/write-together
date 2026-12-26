@@ -10,7 +10,7 @@ function setup(t){
     assert.equal(version,control.files.get(file).version)
     control.files.delete(file)
   }
-  ctx.workspaceFiles.scopeOf=id=>['s','b'].includes(id)?{workspaceRoot:'/work'}:undefined
+  ctx.workspaceFiles.scopeOf=id=>['s','b'].includes(id)?{sessionId:id,roots:[{host:{kind:'local'},rootDir:'/work'}]}:undefined
   control.put('/work/A/story.md','alpha')
   control.put('/work/B/story.md','beta')
   const table=new Map()

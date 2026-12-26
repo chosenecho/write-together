@@ -22,7 +22,9 @@
 
 ## 安装与升级
 
-一起写作 `0.6.0`（`dsh-writing-together`）可独立使用，适用于 DeepSeek Harness `0.3.0-rc.1` 至 `0.3.0-rc.5` 的 Web 客户端。
+一起写作 `0.6.0`（`dsh-writing-together`）可独立使用，适用于 DeepSeek Harness `0.4.0-alpha.2` 的 Web 客户端。
+
+此分支仅支持绑定一个本机绝对目录的会话。远程、多根或根目录不明确时，写作会停止文件操作。安装前核对包内 `engines.dsh`，同版本号的旧包不能用于此宿主。以下索引安装步骤仅适用于索引已有匹配包时。
 
 1. 在「设置 → 实验性插件」中启用「自定义插件索引」。
 2. 打开「插件 → 发现 → 添加索引源」，添加系列索引 `https://chosenecho.github.io/dsh-plugin-index/index.json`。

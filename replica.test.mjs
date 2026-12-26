@@ -154,7 +154,7 @@ test('在途保存只确认对应稿，保存完成前再次输入仍显示未�
 test('空闲释放 200 个会话，保留订阅、组词、在途操作和未保存稿，重载核对磁盘',async t=>{
   t.mock.timers.enable({apis:['setTimeout']})
   const {ctx}=fixture()
-  ctx.workspaceFiles.scopeOf=()=>({workspaceRoot:'/work'})
+  ctx.workspaceFiles.scopeOf=id=>({sessionId:id,roots:[{host:{kind:'local'},rootDir:'/work'}]})
   const table=new Map()
   table.put=table.set
   const service=new Manuscripts(ctx,table)

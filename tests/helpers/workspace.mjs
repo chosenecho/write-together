@@ -61,7 +61,7 @@ export function fixture() {
   }
   const ctx = {
     fs,
-    workspaceFiles: {scopeOf: id => id === 's' ? {workspaceRoot: '/work'} : undefined},
+    workspaceFiles: {scopeOf: id => id === 's' ? {sessionId:id,roots:[{host:{kind:'local'},rootDir:'/work'}]} : undefined},
   }
   const call = (data = {}) => document(ctx, {sessionId: 's', path: '写作/a.md', ...data})
   return {control, fs, ctx, call}

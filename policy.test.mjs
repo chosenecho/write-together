@@ -12,7 +12,7 @@ test('工作区写入携带实时会话沙箱策略，只读策略拒绝保存�
       ? {resolve: args => {assert.equal(args.session, session); return policy}}
       : undefined,
     sessions: {get: id => id === 's' ? session : undefined},
-    workspaceFiles: {scopeOf: () => ({workspaceRoot: '/selected'})},
+    workspaceFiles: {scopeOf: id => ({sessionId:id,roots:[{host:{kind:'local'},rootDir:'/selected'}]})},
     fs: {
       resolve: (path, options) => path.startsWith('/') ? path : options.cwd + '/' + path,
       processPath: path => path,

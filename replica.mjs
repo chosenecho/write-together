@@ -5,7 +5,7 @@ export function connect(ctx,remote){
   const ready=(async()=>{
     unmount=await ctx.remote.$mount(remote)
     if(closed){await unmount();throw Error('写作已卸载')}
-    return new Promise(resolve=>ctx.inject(['remote.writingTogether'],inner=>resolve(inner.remote)))
+    return new Promise(resolve=>ctx.inject(['remote:writingTogether'],inner=>resolve(inner.remote)))
   })()
   ctx.effect(()=>async()=>{closed=true;await unmount?.()})
   return ready

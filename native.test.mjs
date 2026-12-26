@@ -7,7 +7,7 @@ import {nativeBridge} from './native.mjs'
 import {createWorkspace} from './tests/helpers/client-harness.mjs'
 
 const baseCtx = {
-  workspaceFiles: {scopeOf: async () => ({workspaceRoot: '/work'})},
+  workspaceFiles: {scopeOf: async id => ({sessionId:id,roots:[{host:{kind:'local'},rootDir:'/work'}]})},
   fs: {
     resolve: async (path, {cwd} = {}) => posix.resolve(cwd ?? '/work', path),
     contains: (parent, child) => child.startsWith(parent + '/'),

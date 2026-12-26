@@ -1,4 +1,5 @@
 // Coordinate the session manuscript even when there is no mounted view. Leave tool arguments, permissions and results to Harness.
+import {workspaceRoot} from './files.mjs'
 import {randomUUID} from 'node:crypto'
 import {basename,matchesGlob,relative,resolve} from 'node:path'
 
@@ -74,18 +75,19 @@ export function nativeBridge(ctx,request,active,onFailure=()=>{},guard) {
     // Capture the open DSH turn before any await. Appended messages share its start sequence.
     const start=ctx.agents?.turnBoundaryOf(session).openTurnStartSeq
     const turnId=Number.isSafeInteger(start) && start>=0 ? sid+':'+start : undefined
-    const scope=await ctx.workspaceFiles.scopeOf(sid)
-    if(!scope)throw Error('无法核对文稿工作区')
-    const cwd=exec.name==='str_replace_editor'?undefined:ctx.workingDirectory?await ctx.workingDirectory.ensure(exec.agent,exec.signal):scope.workspaceRoot
-    const files=new Map()
+    const workspace=await workspaceRoot(ctx,sid,undefined,exec.signal)
+    if(peers.some(p=>p.book?.root!==undefined && p.book.root!==workspace))throw Error('文稿工作区已切换')
+    const cwd=exec.name==='str_replace_editor'?undefined:ctx.workingDirectory?await ctx.workingDirectory.ensure(exec.agent,exec.signal):workspace
+    const files=new Map(),resolvedPaths=new Map()
     for(const path of names){
       const target=await ctx.fs.resolve(path,{cwd,signal:exec.signal})
       files.set(key(target),target)
+      resolvedPaths.set(path,key(target))
     }
     if(guard&&!shell&&!['grep','read'].includes(exec.name)&&!(exec.name==='str_replace_editor'&&a.command==='view'))await guard(sid,files.keys())
     const matches=[]
     for(const pane of peers){
-      const target=await ctx.fs.resolve(pane.path,{cwd:scope.workspaceRoot,signal:exec.signal})
+      const target=await ctx.fs.resolve(pane.path,{cwd:workspace,signal:exec.signal})
       const file=key(target)
       const hit=shell ? mentionsFile(a,cwd,ctx.fs.processPath(target))
         : files.has(file) || (exec.name==='grep' && searches(ctx,files.values().next().value,target,a.include))
@@ -98,7 +100,7 @@ export function nativeBridge(ctx,request,active,onFailure=()=>{},guard) {
     // A foreign tool never saves that session's draft or acquires its AI history.
     for(const pane of others){
       const {key:file,root}=pane.book
-      if(root!==scope.workspaceRoot || matches.some(p=>p.file===file))continue
+      if(root!==workspace || matches.some(p=>p.file===file))continue
       if(!files.has(file) && !shell && exec.name!=='grep')continue
       const target=files.get(file)??await ctx.fs.resolve(pane.path,{cwd:root,signal:exec.signal})
       if(key(target)!==file)continue
@@ -151,6 +153,12 @@ export function nativeBridge(ctx,request,active,onFailure=()=>{},guard) {
           changed=true
           break
         }
+      }
+      await workspaceRoot(ctx,sid,workspace,exec.signal)
+      // A path alias can change while the editor flushes its pending input.
+      for(const path of names){
+        const target=await ctx.fs.resolve(path,{cwd,signal:exec.signal})
+        if(resolvedPaths.get(path)!==key(target))throw Error('原生工具的文件目标已变化，请重新读取')
       }
       operations.set(token,batch)
       const result=changed ? {isError:true} : await next()

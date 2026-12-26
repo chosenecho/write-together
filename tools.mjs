@@ -21,7 +21,7 @@ export function apply(ctx,service) {
   const bridge=nativeBridge(ctx,(sid,args,owner,signal)=>service.execute(sid,args,{signal}),service.active,session=>failed.add(session),(sid,files)=>service.guard(sid,files))
   ctx.on('tools/execute',async(exec,next)=>{
     const sid=exec.agent?.session?.id
-    if(sid&&['read','edit','write','apply_patch','grep','pwsh','bash','str_replace_editor'].includes(exec.name))await service.prepareNative(sid)
+    if(!exec.host&&sid&&['read','edit','write','apply_patch','grep','pwsh','bash','str_replace_editor'].includes(exec.name))await service.prepareNative(sid)
     return bridge(exec,next)
   })
   const calls = new WeakMap()

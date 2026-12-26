@@ -122,7 +122,7 @@ function setup(){
   const table=new Map()
   table.put=(k,v)=>table.set(k,structuredClone(v))
   ctx.table=table
-  ctx.workspaceFiles.scopeOf=id=>['s','b'].includes(id)?{workspaceRoot:'/work'}:undefined
+  ctx.workspaceFiles.scopeOf=id=>['s','b'].includes(id)?{sessionId:id,roots:[{host:{kind:'local'},rootDir:'/work'}]}:undefined
   const host=load(ctx)
   const session={id:'s'}
   const run=async(action,args={},id=crypto.randomUUID(),signal)=>JSON.parse(await host.tools[0].execute({action,...args},{agent:{session},signal,callId:id}))
