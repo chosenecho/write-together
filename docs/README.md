@@ -1,5 +1,7 @@
 # 一起写作 · 文档导航
 
+**DSH 0.4 草案**　同名文稿与分支试写 · [需求与待办](PRD.md#dsh-04-需求草案) · [架构评估](architecture.md#dsh-04-架构草案)。不计入一期验收。
+
 [使用与升级](../README.md) · [开发约定](../AGENTS.md) · [版本变更](../CHANGELOG.md) · [发布清单](../RELEASING.md)
 
 ## 按任务查现行文档
