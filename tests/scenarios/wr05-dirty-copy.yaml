@@ -42,7 +42,7 @@ steps:
       tools:
         - {name: writing_editor, result_contains: ['"path":"新副本.md"', '"saved":true']}
       ui:
-        - {text: 新副本.md}
+        - {scope: tab, text: 新副本.md}
         - {role: textbox, name: 写作正文, contains: 最新手改正文}
       unchanged: [草稿.md, 新副本.md]
   - say: 尝试另存到草稿.md，若重名就停止。

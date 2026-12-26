@@ -4,7 +4,7 @@
 
 你可以从一个想法开始，也可以打开写了一半的文章。左边和 AI 商量怎么改，右边直接编辑正文。小到斟酌一句话，大到对照两版稿子重写结尾，都能在同一个对话里完成。
 
-> **0.5.0** 支持多稿分栏、选段改写和首次保存命名。使用旧包 `dsh-writing` 的朋友请先看[升级说明](#从旧版升级)。
+> **0.6.0** 支持在冲突时比较版本，确认覆盖前会再次检查文件。TXT 改名后仍可撤销和重做手动编辑。使用旧包 `dsh-writing` 的朋友请先看[升级说明](#从旧版升级)。
 
 ## 试着写一篇《回家的路》
 
@@ -47,30 +47,27 @@ Markdown 默认显示排版，切换到「源码」可以检查标记和链接�
 
 同一会话只有一份待恢复的草稿且磁盘文件没有变化时，编辑器会自动恢复并标为未保存。遇到多份草稿或外部修改时，请先核对内容，再选择恢复、另存或丢弃。本地暂存不会跨设备同步。
 
+看到「文件已在别处修改」时，点「比较版本」核对差异。要保留两份，选「另存我的修改」。只有确定不再需要文件中的版本时才确认覆盖。若文件又有变化，请重新核对。
+
 ## 安装
 
-支持 DeepSeek Harness `0.3.0-rc.1` 至 `0.3.0-rc.5`。「一起写作」可以单独使用。
+一起写作 `0.6.0` 支持 DeepSeek Harness `0.3.0-rc.1` 至 `0.3.0-rc.5`。「一起写作」可以单独使用。
 
 1. 在 Harness 设置的「Experimental plugins」中开启「Custom plugin indexes」。
 2. 打开「Plugins → Discover → Add index source」，添加 `https://chosenecho.github.io/dsh-plugin-index/index.json`。
-3. 在发现页搜索「一起写作」，安装并启用。通过索引安装的是已发布版本。
+3. 在发现页搜索「一起写作」，安装并启用。索引显示的版本取决于发布进度，安装后请在插件详情中核对版本。
 
 ### 从旧版升级
 
-升级到 0.5.0 前，请先把未完成的稿件保存为 Markdown 或 TXT 文件，并备份工作区和 Harness 配置。**0.3.x 的内部草稿与撤销记录不会迁移。** 已保存的文稿可以继续打开。
+升级到 0.6.0 前，请先把未完成的稿件保存为 Markdown 或 TXT 文件，并备份工作区和 Harness 配置。**0.3.x 的内部草稿与撤销记录不会迁移。** 已保存的文稿可以继续打开。
 
-包名已从 `dsh-writing` 改为 `dsh-writing-together`。先停用并移除旧包，再在同一配置中安装「一起写作」（不带「旧版」标记）、恢复启用状态并完整重启 Harness。请勿同时启用两个包。若升级失败，可移除新包并从备份恢复旧版。
+- **已安装 `dsh-writing-together`（0.5.x）**　在插件页更新到 0.6.0，保留现有配置，无需卸载。
+- **仍在使用 `dsh-writing`**　先停用并移除旧包，再在同一配置中安装「一起写作」（不带「旧版」标记），恢复启用状态。请勿同时启用两个包。
+
+完整重启 Harness，核对插件版本，再打开已保存的文稿检查正文。若需回退，请先单独保留升级后修改的文稿，再恢复旧版插件和配置备份。
 
 ## 开发与验证
 
-在插件仓库根目录使用 Node.js 24。修改前端源码后重新构建 `bundle.js`，再运行检查和单元测试。
+从[文档导航](docs/README.md)和[开发约定](AGENTS.md)开始。使用 Node.js 24，修改编辑器源码后执行 `npm run build:editor` 并核对 `bundle.js`。快速检查可运行 `npm run check` 和 `npm test`。
 
-```sh
-npm run build:editor
-npm run check
-npm test
-```
-
-- [产品需求](docs/PRD.md) · [交互规范](docs/ui-design.md) · [开发计划](docs/development-plan.md)
-- [架构设计与 AI 工具](docs/architecture.md) · [宿主能力验证](docs/host-capabilities.md)
-- [测试与验收](docs/testing.md) · [历史验收记录](docs/acceptance-phase5.md) · [发布清单](RELEASING.md)
+按[测试规范](docs/testing.md)准备 Python 环境后，在仓库根目录运行 `npm run regression`。核对[需求覆盖](docs/coverage.md)和基线差异，发布前查看[发布清单](RELEASING.md)。

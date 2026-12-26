@@ -1,7 +1,7 @@
 {
   "icon": "./icons/icon.png",
   "name": "dsh-writing-together",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "description": "Ask AI for a first draft or select a passage to polish. Edit the text yourself and undo AI changes separately.",
   "repository": "github:ChosenEcho/write-together",
   "homepage": "https://github.com/ChosenEcho/write-together",
@@ -21,6 +21,7 @@
     "index.mjs",
     "native.mjs",
     "client.js",
+    "ui.mjs",
     "editor.mjs",
     "bundle.js",
     "cordis.patch.yml",
@@ -43,6 +44,7 @@
       "platform": "web",
       "immediately": true,
       "inject": [
+        "@deepseek-ai/dsh-client-locale",
         "@deepseek-ai/dsh-client-ui-sidebar-right",
         "@deepseek-ai/dsh-client-ui-conversation",
         "@deepseek-ai/dsh-api-remote-access"
@@ -53,6 +55,8 @@
     }
   },
   "scripts": {
+    "regression": "python -X utf8 -B tests/regression/run.py",
+    "baseline:update": "python -X utf8 -B tests/regression/run.py --update",
     "check": "node tests/check-plugin.mjs",
     "test": "npm --prefix markdown ci --ignore-scripts && node --test *.test.mjs",
     "build:editor": "npm --prefix markdown ci --ignore-scripts && npm --prefix markdown run build",

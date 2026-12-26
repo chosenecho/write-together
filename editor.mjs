@@ -106,7 +106,7 @@ export function mapSelection(old,text,start,end) {
 }
 
 export function untitled(path){
-  return /(?:^|[\\/])未命名(?: \(\d+\))?(?:\.(?:md|txt))?$/i.test(path?.trim()??'')
+  return /(?:^|[\\/])(?:未命名|Untitled)(?: \(\d+\))?(?:\.(?:md|txt))?$/i.test(path?.trim()??'')
 }
 
 export function createEditor(sessionId, env=globalThis) {
@@ -207,7 +207,7 @@ export function createEditor(sessionId, env=globalThis) {
     saving=call('save',{text:bom+text.replace(/\n/g,eol),path,version}).then(result=>{
       if(!stillCurrent())return true
       const dirty=state.text!==text
-      set({dirty,...result.binding,version:result.version,saveError:null,status:dirty?'未保存':'已保存'})
+      set({dirty,review:dirty&&state.review,...result.binding,version:result.version,saveError:null,status:dirty?'未保存':'已保存'})
       if(!dirty){clearStash(activeDraft);activeDraft=null}
       else flushStash()
       return true
@@ -239,7 +239,12 @@ export function createEditor(sessionId, env=globalThis) {
     history.length=cursor
     if(turnId===blockedTurn)return
     if(history.at(-1)?.turnId!==turnId)history.push({turnId,writes:[]})
-    const edits=changedRanges(old,text,2048).map(({from,to,insert})=>({start:from,before:old.slice(from,to),after:insert}))
+    const edits=changedRanges(old,text,2048).map(({from,to,insert})=>{
+      const before=old.slice(from,to)
+      const left=old.slice(Math.max(0,from-32),from).split('\n').pop()
+      const right=old.slice(to,to+32).split('\n')[0]
+      return {start:from,before,after:insert,beforeExcerpt:left+before+right,afterExcerpt:left+insert+right}
+    })
     history.at(-1).writes.push(edits)
     if(history.length>20)history.shift()
     cursor=history.length
@@ -356,9 +361,9 @@ export function createEditor(sessionId, env=globalThis) {
       targets.set(mark.target,mark)
       focus=mark
     }
-    set({text,review:false,mark,historyNotice,selected:false,dirty:true,status:'未保存',canUndo:cursor>0,canRedo:cursor<history.length})
+    set({text,review:!!state.review && !state.fresh,mark,historyNotice,selected:false,dirty:true,status:'未保存',canUndo:cursor>0,canRedo:cursor<history.length})
     clearTimeout(timer)
-    if(!env.host && !state.nativeConflict && !(state.fresh&&untitled(state.path)))timer=setTimeout(save,600)
+    if(!env.host && !state.review && !state.nativeConflict && !(state.fresh&&untitled(state.path)))timer=setTimeout(save,600)
   }
   async function applyHistory(action) {
     const undo=action==='undo'

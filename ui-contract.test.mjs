@@ -102,7 +102,7 @@ test('Markdown 与纯文本都渲染引用浮钮，沿用宿主浮层样式并�
     for (const lock of [{}, {busy: true}, {composing: true}]) {
       m.set({busy: false, composing: false, ...lock})
       const tree = render()
-      const quote = button(tree, '引用文本')
+      const quote = button(tree, '引用')
       assert.ok(quote, '应渲染带可访问名称的引用按钮')
       assert.equal(quote.props.className, 'ka-writing-quote-action')
       assert.equal(quote.props.disabled, Boolean(lock.busy || lock.composing))
@@ -129,7 +129,7 @@ test('Markdown 与纯文本都渲染引用浮钮，沿用宿主浮层样式并�
   for (const lock of [{}, {busy: true}, {composing: true}]) {
     m.set({busy: false, composing: false, ...lock})
     const tree = render()
-    const quote = button(tree, '引用文本')
+    const quote = button(tree, '引用')
     assert.ok(quote, '纯文本输入框应渲染同一个引用按钮')
     assert.equal(quote.props.className, 'ka-writing-quote-action')
     assert.equal(quote.props.disabled, Boolean(lock.busy || lock.composing))
@@ -475,4 +475,17 @@ test('宿主工具栏、菜单与副本弹窗保留定位和焦点', async () =>
   calls.Modal.onClose()
   await new Promise(resolve=>setTimeout(resolve,0))
   assert.ok(focused)
+})
+
+test('简体中文和英文词典的键、具名参数及客户端注入契约一致',async()=>{
+  const {dictionary:{zh,en}}=await import('./ui.mjs')
+  const params=value=>value.match(/\{\w+\}/g)?.sort()??[]
+  assert.deepEqual(Object.keys(en).sort(),Object.keys(zh).sort())
+  for(const key of Object.keys(zh)){
+    assert.ok(en[key].trim()&&zh[key].trim(),key)
+    assert.deepEqual(params(en[key]),params(zh[key]),key)
+  }
+  const {default:pkg}=await import('./package.json',{with:{type:'json'}})
+  assert.ok(pkg.dsh.client.inject.includes('@deepseek-ai/dsh-client-locale'))
+  assert.ok(createClient(()=>({})).inject.includes('locale'))
 })

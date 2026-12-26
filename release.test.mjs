@@ -23,7 +23,7 @@ test('package.json 声明可发布入口，文件白名单固定只含运行所�
   assert.equal(pkg.dsh?.client?.platform, 'web')
 
   const expectedFiles = ['locale/en.json','locale/zh.json','wire.mjs','service.mjs','replica.mjs','tools.mjs',
-    'icons/icon.png', 'index.mjs', 'native.mjs', 'files.mjs', 'client.js', 'editor.mjs', 'bundle.js',
+    'icons/icon.png', 'index.mjs', 'native.mjs', 'files.mjs', 'client.js', 'ui.mjs', 'editor.mjs', 'bundle.js',
     'cordis.patch.yml', 'markdown/build.mjs', 'markdown/editor.mjs', 'markdown/layout.mjs',
     'markdown/package.json', 'markdown/package-lock.json', 'README.md', 'LICENSE', 'THIRD-PARTY-NOTICES.md',
   ].sort()

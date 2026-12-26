@@ -309,7 +309,7 @@ def main():
                 if not rename_only:
                     button("源码")
                     select("灯还亮着。", 2)
-                    button("引用文本")
+                    button("引用")
                     draft = say(
                         "这句话给我两种替换写法，第一种用“灯火还在。”，第二种你来想。只讨论，不修改。"
                     )
@@ -467,7 +467,7 @@ def main():
                     area.click()
                     p.keyboard.press("Control+Home")
                     p.keyboard.press("Shift+End")
-                    p.get_by_role("button", name="引用文本", exact=True).click()
+                    p.get_by_role("button", name="引用", exact=True).click()
 
                 quote()
                 p.get_by_role("button", name="打开文稿", exact=True).click()
@@ -540,7 +540,7 @@ def main():
             p.locator('[data-writing-title][title="未命名.md"]').first.wait_for()
             menu("重命名")
             p.get_by_role("textbox", name="文稿名称").fill("家书.txt")
-            p.get_by_role("button", name="确认", exact=True).click()
+            p.get_by_role("dialog", name="重命名").get_by_role("button", name="重命名", exact=True).click()
             p.locator('[data-writing-title][title="家书.txt"]').first.wait_for()
             count = p.locator("[data-writing-title]").count()
             second = say(

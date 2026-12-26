@@ -115,12 +115,13 @@ export function revealPosition(view,pos){
   return false
 }
 
-export function mount(parent,m,onSelection) {
+export function mount(parent,m,onSelection,labels={body:'写作正文',start:'从这里开始写…'}) {
+  const language=new Compartment()
+  const strings=({body,start})=>[placeholder(start),EditorView.contentAttributes.of({'aria-label':body,spellcheck:'false'})]
   let external=false,lastMark=null
   const lock=new Compartment()
   const view=new EditorView({parent,doc:m.snapshot().text,extensions:[
-    lock.of(EditorState.readOnly.of(false)),theme,formatting,highlighted,EditorView.lineWrapping,history(),placeholder('从这里开始写…'),
-    EditorView.contentAttributes.of({'aria-label':'写作正文',spellcheck:'false'}),
+    lock.of(EditorState.readOnly.of(false)),theme,formatting,highlighted,EditorView.lineWrapping,history(),language.of(strings(labels)),
     EditorView.clipboardOutputFilter.of((raw,state)=>state.selection.main.empty?raw:selected(state)),
     EditorState.transactionFilter.of(tr=>{
       if(tr.docChanged && !external && tr.startState.readOnly)return []
@@ -172,6 +173,8 @@ export function mount(parent,m,onSelection) {
       if(!visible()||current().text!==state.text) return false
       return !state.mark || (lastMark===state.mark && revealPosition(view,state.mark.start))
     },
+    labels(next){view.dispatch({effects:language.reconfigure(strings(next))})},
+    selectedText(){return selected(view.state)},
     quote(actions){
       const {from,to}=view.state.selection.main
       m.quote({selectionStart:from,selectionEnd:to,plain:selected(view.state)},actions)

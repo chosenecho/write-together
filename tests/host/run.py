@@ -107,6 +107,8 @@ def role_locator(page, spec):
     elif spec.get('scope') == 'main':
         # DSH renders dialogue as chat flow items and has no <main>.
         page = page.locator('[data-chat-flow] [data-chat-group-part="response"]').last
+    elif spec.get('scope') == 'tab':
+        page = page.get_by_role('tab')
     elif spec.get('scope') == 'dialog':
         page = page.get_by_role(spec['scope'])
     exact = spec.get('exact', True)

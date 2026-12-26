@@ -40,10 +40,14 @@ export async function document(ctx, {sessionId, action, path, text, version, sig
   if (!fs.contains(root, file) || !/\.(md|txt)$/i.test(fs.processPath(file))) throw Error('path')
   if (action === 'read') {
     const info = await fs.stat(file)
-    if (info.type !== 'file' || info.size > limit) throw Error('size')
+    if (!info) throw Object.assign(Error('missing'),{code:'FS_NOT_FOUND'})
+    if (info.type !== 'file') throw Error('size')
+    if (info.size > limit) throw Object.assign(Error('size'),{code:'WRITING_TOO_LARGE'})
     if (version && version === info.version) return {unchanged:true,version}
     const bytes = await fs.readBytes(file, undefined, limit)
-    const content = new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes)
+    let content
+    try { content = new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes) }
+    catch { throw Object.assign(new TypeError('Invalid UTF-8 encoding'),{code:'WRITING_ENCODING'}) }
     if (content.includes('\0') || (await fs.stat(file)).version !== info.version) throw Error('read')
     return {text:content,version:info.version,workspaceId:scope.workspaceRoot,filePath:fs.processPath(file)}
   }

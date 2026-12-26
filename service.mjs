@@ -197,7 +197,7 @@ export class Manuscripts {
   async blank(sid,a){
     const root=await this.scope(sid)
     const automatic=a.name===undefined
-    const path=await this.available(root,namedPath(a.folder??'',a.name??'未命名',a.extension??'.md'),automatic)
+    const path=await this.available(root,namedPath(a.folder??'',a.name??(a.locale==='en'?'Untitled':'未命名'),a.extension??'.md'),automatic)
     const id=randomUUID()
     await this.table.put(this.recordKey(sid,id),{root,path,version:'',revision:randomUUID(),hidden:false,fresh:true,automatic,pristine:true})
     return this.frame(await this.load(sid,id))
@@ -248,11 +248,11 @@ export class Manuscripts {
     const parts=s.path.replaceAll('\\','/').split('/'),leaf=parts.pop()
     const ext=s.fresh&&a.extension?a.extension:leaf.match(/\.(md|txt)$/i)[0]
     const folder=parts.join('/')
-    if(rename && s.nativeConflict)throw Error('请先核对冲突')
+    if(rename && (s.nativeConflict||b.review&&!s.fresh))throw Error('请先核对冲突')
     if(!rename&&s.fresh)throw Error('请先保存新稿')
     if(rename && s.dirty&&!s.fresh&&!await m.save())throw Error(m.snapshot().status)
     const current=m.snapshot()
-    const filename=namedPath('',a.name??(leaf.slice(0,-ext.length)+'-副本'),ext)
+    const filename=namedPath('',a.name??(leaf.slice(0,-ext.length)+(a.locale==='en'?'-copy':'-副本')),ext)
     const path=a.destination??(a.folder!==undefined&&(!rename||s.fresh)?namedPath(a.folder,filename,ext):
       (folder?folder+'/':'')+filename)
     if(rename&&untitled(path))throw Error(namingPrompt)
@@ -271,7 +271,7 @@ export class Manuscripts {
     try{
       b.operation=a.action
       const original=await document(this.ctx,{sessionId:b.sid,action:'read',path:s.path})
-      if(original.version!==current.version&&!s.nativeConflict)throw stale()
+      if((a.diskVersion!==undefined&&original.version!==a.diskVersion)||(original.version!==current.version&&!s.nativeConflict))throw stale()
       const raw=!rename&&s.dirty?s.bom+s.text.replace(/\n/g,s.eol):original.text
       b.intentHash=hash('sha256',raw)
       await this.persist(b,dest)
@@ -341,7 +341,7 @@ export class Manuscripts {
     // Harness also emits user-role reminders without an originating submission.
     if(!rpc)return
     const text=Array.isArray(data?.content)?data.content.map(c=>c.text??'').join('\n'):String(data?.content??'')
-    const quotes=[...text.matchAll(/\[写作引用 ([a-f\d-]{36}|legacy) ([^\s]+) (\d+)-(\d+)\]/g)]
+    const quotes=[...text.matchAll(/\[(?:写作引用|Writing quote) ([a-f\d-]{36}|legacy) ([^\s]+) (\d+)-(\d+)\]/g)]
       .map(([,id,revision,start,end])=>({id,revision,start:+start,end:+end}))
     const message={rpc,quotes,text:text.split('\n').filter(l=>!l.startsWith('>')).join('\n').slice(-4096)}
     const turn=this.turns.get(sid)
@@ -779,6 +779,18 @@ export class Manuscripts {
       }
       return {}
     }
+    if(action==='changes'){
+      const root=await this.scope(sid),changes=[]
+      for(const {book:b} of this.active.values()){
+        if(b.sid!==sid||b.root!==root)continue
+        const {history,cursor}=b.m.historyState()
+        history.forEach(({turnId,writes},i)=>{
+          if(!turnId?.startsWith(sid+':'))return
+          changes.push({id:b.documentId??'legacy',path:b.m.snapshot().path,turnId,undone:i>=cursor,edits:writes.flat()})
+        })
+      }
+      return {changes}
+    }
     if(action==='catalog')return document(this.ctx,{sessionId:sid,action})
     if(action==='newDraft'||action==='rescue'){
       const key=JSON.stringify([action,sid,owner,a.id])
@@ -805,7 +817,7 @@ export class Manuscripts {
         const row=this.table.get(record)
         if(row.root!==root||!row.path)continue
         documents.push({id:record===sid?'legacy':record.slice(prefix.length),path:row.path,
-          fresh:!!row.fresh,hidden:row.hidden,dirty:row.draft!==undefined,pending:row.pending})
+          fresh:!!row.fresh,hidden:row.hidden,dirty:row.draft!==undefined,pending:row.pending,...(row.fresh&&row.draft&&{preview:row.draft.slice(0,80)})})
       }
       return {documents}
     }
@@ -907,6 +919,8 @@ export class Manuscripts {
       return this.frame(b)
     }
     if(client && a.revision!==b.revision)throw stale()
+    if(b.review&&s.dirty&&!s.fresh&&['nativeBegin','undo','redo','close','open','create'].includes(action))
+      throw Error('请先核对恢复稿')
     if(client && ['save','hide'].includes(action) && a.path && s.path!==a.path)throw stale()
     if(action!=='nativeEnd' && action!=='state' && b.pending.size && !(client && ['edit','resolve'].includes(action) && b.pending.has(owner)))throw Error(blocked)
     if(s.busy && action!=='nativeEnd' && action!=='state' && !(action==='edit' && s.nativeInput))throw Error('文稿正在同步')
@@ -975,14 +989,19 @@ export class Manuscripts {
       const disk=await document(this.ctx,{sessionId:b.sid,action:'read',path:s.path})
       if(a.version!==disk.version)throw stale()
       m.set({dirty:false,nativeConflict:false,version:undefined})
-      await m.refresh()
+      if(!await m.refresh()||m.snapshot().version!==a.version){
+        m.set({...s,nativeConflict:true,error:true,canUndo:false,canRedo:false})
+        throw stale()
+      }
+      m.set({saveError:null,error:false})
       if(!a.discard)m.manual(a.text)
+      b.review=!a.discard
       b.pending.delete(owner)
     }else if(action==='rename'||action==='duplicate'){
       try{Object.assign(result,await this.allocate(()=>this.fileAction(b,a)))}
       catch(e){
         if(s.version!==m.snapshot().version)b.revision=randomUUID()
-        if(b.unconfirmed||s.dirty)m.set({error:true,status:e.message})
+        if(b.unconfirmed)m.set({error:true,status:e.message})
         await this.persist(b)
         this.publish(b)
         throw e
@@ -1033,7 +1052,7 @@ export class Manuscripts {
       if(!client)return {...result,error,success:false}
       throw Error(error)
     }finally{this.publish(b)}
-    if(client)return {...this.frame(b),...result,...(next.nativeConflict && {code:'FS_STALE_VERSION'})}
+    if(client)return {...this.frame(b),...result,...(['undo','redo'].includes(action)&&{historyMark:next.mark}),...(next.nativeConflict && {code:'FS_STALE_VERSION'})}
     if(tool && result.success && ['create','open','copy','reveal','close'].includes(action)){
       const v=pane??(b.views.size===1?[...b.views.values()][0]:null)
       const ok=v && await this.display(b,v,action,a.mode,next.mark)

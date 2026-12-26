@@ -47,7 +47,7 @@ def locator(spec):
     keys(spec, 'scope role name label text exact state contains value')
     if (not any(spec.get(k) for k in ('role','label','text'))
             or spec.get('state','visible') not in ('visible','hidden')
-            or spec.get('scope','page') not in ('page','composer','footer','dialog','main')):
+            or spec.get('scope','page') not in ('page','composer','footer','dialog','main','tab')):
         raise ValueError(f'invalid locator {spec}')
 
 

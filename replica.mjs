@@ -49,7 +49,7 @@ export function replica(sessionId,ready,window,documentId,windowId){
       })
     }}
   const m=createEditor(sessionId,env)
-  function accept(frame,metadataOnly=false){
+  function accept(frame,metadataOnly=false,resolved=false){
     if(frame.documentId!==documentId)throw Error('文稿绑定已变化，请重新打开')
     if(instance && instance!==frame.instance){
       if(unsent || m.snapshot().composing)throw Error('输入尚未同步，已暂停相关读写')
@@ -59,7 +59,7 @@ export function replica(sessionId,ready,window,documentId,windowId){
     if(frame.seq<seq)return false
     const s=m.snapshot(),next=frame.state
     if(!metadataOnly && (unsent || s.composing || s.saving || s.copying || s.opening))return false
-    if(!metadataOnly && s.dirty && s.nativeConflict && s.text!==next.text)return false
+    if(!resolved && !metadataOnly && s.dirty && s.nativeConflict && s.text!==next.text)return false
     const switching=generation!==frame.generation
     if(switching||next.text!==s.text)quoted=null
     seq=frame.seq;revision=frame.revision;generation=frame.generation
@@ -147,10 +147,11 @@ export function replica(sessionId,ready,window,documentId,windowId){
   return {...m,report,expose(value){exposed=value;report()},revision:()=>revision,rpc,watch,refresh,restore:refresh,
     async save(){
       const s=m.snapshot()
-      if(s.fresh&&untitled(s.path))return false
+      if(s.review&&!s.fresh||s.fresh&&untitled(s.path))return false
       if(s.fresh&&!s.dirty)m.set({dirty:true})
       return m.save()
     },
+    async confirmSave(){return m.save()},
     async file(action,options={}){
       const s=m.snapshot()
       if(s.composing||s.busy||s.saving)throw Error('请等待输入或保存结束')
@@ -162,7 +163,7 @@ export function replica(sessionId,ready,window,documentId,windowId){
           if(unsent)throw Error('输入尚未同步')
           const result=await rpc(action,options)
           m.set({busy:false,copying:false})
-          accept(result)
+          accept(result,false,action==='resolve'||action==='duplicate')
           report()
           if(m.snapshot().fresh&&m.snapshot().dirty&&!m.snapshot().review)m.resumeSave()
           return result
@@ -170,7 +171,7 @@ export function replica(sessionId,ready,window,documentId,windowId){
       }catch(e){
         m.set({busy:false,copying:false})
         await refresh()
-        if(s.dirty||m.snapshot().pendingPath)m.set({error:true,status:e.message})
+        if(m.snapshot().pendingPath)m.set({error:true,status:e.message})
         throw e
       }finally{m.set({busy:false,copying:false})}
     },
@@ -189,10 +190,11 @@ export function replica(sessionId,ready,window,documentId,windowId){
     select(...args){quoted=null;m.select(...args);report()},
     quote(area,actions){
       const {path}=m.snapshot()
+      const en=window.document?.documentElement?.lang?.startsWith('en')
       const range=area.selectionStart+'-'+area.selectionEnd
       m.quote(area,windowId&&actions?{insertQuote:(text,summary)=>actions.insertQuote(
-        '《'+path+'》 · '+text+'\n（写作引用，原文位置 '+range+'，请按来源核对）\n[写作引用 '+(documentId??'legacy')+' '+revision+' '+range+']',
-        {...summary,title:path+' · '+summary.title,label:path+' · '+summary.label})}:actions)
+        (en?path+' · '+text+'\n[Writing quote ':'《'+path+'》 · '+text+'\n（写作引用，原文位置 '+range+'，请按来源核对）\n[写作引用 ')+(documentId??'legacy')+' '+revision+' '+range+']',
+        {...summary,detail:text,title:path+' · '+summary.title,label:path+' · '+summary.label})}:actions)
       if(!m.snapshot().quoteError){
         quoted=[area.selectionStart,area.selectionEnd]
         if(windowId)void rpc('quotation',{start:quoted[0],end:quoted[1]}).catch(()=>{})
@@ -222,7 +224,15 @@ export function replica(sessionId,ready,window,documentId,windowId){
       await m.close(()=>{if(documentId || (view===subscription && view))return reopen?.()})
       if(!m.snapshot().dirty && path===m.snapshot().path)await enqueue(()=>rpc('hide',{path})).catch(failure)
     },
-    history:action=>enqueue(async()=>{const r=await rpc(action);accept(r);return r}).catch(failure),
+    history:action=>enqueue(async()=>{
+      const r=await rpc(action)
+      if(accept(r)&&r.state&&!r.state.error){
+        const mark=r.historyMark
+        m.set({historyAction:action,mark})
+        setTimeout(()=>{if(m.snapshot().historyAction===action)m.set({historyAction:null,...(m.snapshot().mark===mark&&{mark:null})})},2000)
+      }
+      return r
+    }).catch(failure),
     async recoverStash(copy){
       const conflict=m.snapshot().nativeConflict
       if(await m.recoverStash(copy) && !copy){

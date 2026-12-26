@@ -33,7 +33,7 @@ steps:
       no_save: [原稿.md]
       unchanged: [原稿.md]
       ui:
-        - {text: 原稿-副本.md}
+        - {scope: tab, text: 原稿-副本.md}
         - {scope: footer, role: status, contains: 已保存}
         - {role: textbox, name: 写作正文, contains: 原稿保留-界面未保存}
       files:
@@ -74,7 +74,7 @@ steps:
         - {name: pwsh, result_contains: [COPY_OK]}
         - {name: writing_editor, args: {action: open}, result_contains: ['"success":true', '"path":"对话副本.md"']}
       ui:
-        - {text: 对话副本.md}
+        - {scope: tab, text: 对话副本.md}
         - {scope: footer, role: status, contains: 已保存}
         - {role: textbox, name: 写作正文, contains: 对话正文}
       files:
@@ -97,7 +97,7 @@ steps:
         - {name: pwsh, result_contains: [COPY_OK]}
         - {name: writing_editor, args: {action: open}, result_contains: ['"success":true', '"path":"已同步副本.md"']}
       ui:
-        - {text: 已同步副本.md}
+        - {scope: tab, text: 已同步副本.md}
         - {scope: footer, role: status, contains: 已保存}
         - {role: textbox, name: 写作正文, contains: 对话正文}
       files:
@@ -118,7 +118,7 @@ steps:
       - {click: {role: menuitem, name: 另存副本}}
     expect:
       ui:
-        - {text: 已同步副本-副本.md}
+        - {scope: tab, text: 已同步副本-副本.md}
         - {scope: footer, role: status, contains: 已保存}
         - {role: textbox, name: 写作正文, contains: 自动保存后正文}
       files:
@@ -154,7 +154,7 @@ steps:
       - {click: {role: button, name: 更多}}
       - {click: {role: menuitem, name: 重命名}}
       - {fill: {role: textbox, name: 文稿名称}, prefill: 原稿, value: 已同步副本-副本.md}
-      - {click: {role: button, name: 确认}}
+      - {click: {role: button, name: 重命名}}
     expect:
       ui:
         - {scope: dialog, role: alert, contains: 已有同名文稿}
@@ -184,7 +184,7 @@ steps:
         - {name: pwsh, result_contains: [COPY_OK]}
         - {name: writing_editor, result_contains: ['"path":"收尾副本.md"', '"saved":true']}
       ui:
-        - {text: 收尾副本.md}
+        - {scope: tab, text: 收尾副本.md}
         - {role: textbox, name: 写作正文, contains: 原稿保留}
       unchanged: [原稿.md, 第二篇.md]
       files:
@@ -212,7 +212,7 @@ steps:
       tools:
         - {name: writing_editor, result_contains: ['"path":"收尾副本.md"', '"saved":true']}
       ui:
-        - {text: 收尾副本.md}
+        - {scope: tab, text: 收尾副本.md}
         - {role: textbox, name: 写作正文, contains: 原稿保留}
       unchanged: [原稿.md, 第二篇.md, 收尾副本.md]
   - do:

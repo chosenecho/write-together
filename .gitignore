@@ -4,3 +4,4 @@ Thumbs.db
 *.log
 /testkit-results*/
 __pycache__/
+/.regression/

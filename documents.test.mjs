@@ -87,6 +87,10 @@ test('两篇原生改稿交替读写，同轮可分别撤销，休眠恢复不�
   await call('B/story.md')
   await call('A/story.md','changed A')
   await call('B/story.md','changed B')
+  const changes=async sessionId=>(await service.request({sessionId,owner:'one',action:'changes'})).changes
+  assert.deepEqual((await changes('s')).map(c=>[c.path,c.turnId,c.undone]),[
+    ['A/story.md','s:3',false],['B/story.md','s:3',false]])
+  assert.deepEqual(await changes('b'),[])
   await service.hibernate(await service.load('s',a.documentId))
   assert.equal((await service.execute('s',{action:'undo',documentId:a.documentId})).success,true)
   assert.equal(control.files.get('/work/A/story.md').text,'alpha')
@@ -464,4 +468,34 @@ test('旧单稿同轮改名保留身份，新地址必须能重新读写',async 
   assert.equal(result.success,true)
   await service.execute('s',{id:'r',action:'nativeEnd',version:result.version})
   await service.guard('s',['/work/A/winter.md'])
+})
+
+test('恢复与丢弃只接受最新磁盘版本，恢复后禁止 AI 在确认前隐式保存',async t=>{
+  const {open,rpc,control}=setup(t)
+  const a=await open('A/story.md')
+  const request=(action,frame,data)=>rpc(action,{documentId:a.documentId,revision:frame.revision,...data})
+  const hand=await request('edit',a,{text:'local'})
+  const previous=control.put('/work/A/story.md','external')
+  const version=control.put('/work/A/story.md','newer')
+  await assert.rejects(request('resolve',hand,{version:previous,discard:true,text:'local'}),{code:'FS_STALE_VERSION'})
+  const review=await request('resolve',hand,{version,discard:false,text:'local'})
+  assert.equal(review.state.review,true)
+  assert.equal(review.state.text,'local')
+  await assert.rejects(request('undo',review),/核对恢复稿/)
+  assert.equal(control.files.get('/work/A/story.md').text,'newer')
+  const done=await request('resolve',review,{version,discard:true,text:'local'})
+  assert.equal(done.state.review,false)
+  assert.equal(done.state.text,'newer')
+  assert.equal(done.state.dirty,false)
+})
+
+test('英文新稿保持暂存身份，首次命名之前不会写盘',async t=>{
+  const {rpc,control}=setup(t)
+  const draft=await rpc('newDraft',{locale:'en'})
+  assert.equal(draft.state.path,'Untitled.md')
+  const {documentId,revision}=draft
+  await rpc('edit',{documentId,revision,text:'hello'})
+  const entry=(await rpc('directory')).documents.find(d=>d.id===documentId)
+  assert.equal(entry.preview,'hello')
+  assert.equal(control.files.has('/work/Untitled.md'),false)
 })

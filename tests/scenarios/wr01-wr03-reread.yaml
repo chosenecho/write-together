@@ -24,7 +24,7 @@ steps:
   - do:
       - {click: {role: button, name: 源码}}
       - {select_source: &quote 路灯亮了，桥边等车的人都往前挪了一步。, occurrence: 2}
-      - {click: {role: button, name: 引用文本}}
+      - {click: {role: button, name: 引用}}
     case: WR-02
     expect:
       ui:

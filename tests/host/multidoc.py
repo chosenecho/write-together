@@ -166,7 +166,7 @@ def exercise(p, host, model, out, evidence):
         p.locator(f'[data-writing-title][title="{folder}/story.md"]').first.click()
         area.click()
         p.keyboard.press("Control+a")
-        click("引用文本")
+        click("引用")
     say("只比较这两段", dict(action="state"))
     refs = json.loads(model.turn_calls()[0]["result"])["references"]
     assert len(refs) == 2 and refs[0]["id"] != refs[1]["id"]

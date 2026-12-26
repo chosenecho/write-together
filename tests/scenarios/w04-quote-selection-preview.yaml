@@ -20,10 +20,10 @@ steps:
       - {wait: 400}
     expect:
       ui:
-        - {role: button, name: 引用文本}
+        - {role: button, name: 引用}
       unchanged: [摘录.md]
   - do:
-      - {click: {role: button, name: 引用文本}}
+      - {click: {role: button, name: 引用}}
       - {wait: 500}
     expect:
       ui:
