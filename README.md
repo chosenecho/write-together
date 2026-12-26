@@ -14,6 +14,10 @@
 2. 选中结尾，点「引用」，发送「给我两个更含蓄的结尾，先别改原稿。」备选写法留在对话里。
 3. 选好后说「把《回家的路》最后一段换成第二个版本，其他段落不动。」在正文里核对结果，点「撤销 AI 修改」看原版，点「重做 AI 修改」切回新版。
 
+[周末读书会实机示例](https://github.com/ChosenEcho/try-together/blob/main/document/showcase/README.md#一起写作) · [下载 21 秒演示](https://raw.githubusercontent.com/ChosenEcho/try-together/main/document/showcase/write.mp4)　示例使用脚本模型。
+
+[![一起写作 · 只改最后一段](https://raw.githubusercontent.com/ChosenEcho/try-together/main/document/showcase/write-edit.png)](https://github.com/ChosenEcho/try-together/blob/main/document/showcase/README.md#一起写作)
+
 <a id="安装"></a>
 
 ## 安装与升级
