@@ -49,7 +49,7 @@ Markdown 默认显示排版，切换到「源码」可以检查标记和链接�
 
 ## 安装
 
-需要 DeepSeek Harness 0.3.0-rc.4 或更高版本。「一起写作」可以单独使用。
+支持 DeepSeek Harness `0.3.0-rc.1` 至 `0.3.0-rc.5`。「一起写作」可以单独使用。
 
 1. 在 Harness 设置的「Experimental plugins」中开启「Custom plugin indexes」。
 2. 打开「Plugins → Discover → Add index source」，添加 `https://chosenecho.github.io/dsh-plugin-index/index.json`。
