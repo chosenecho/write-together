@@ -167,9 +167,15 @@
       "多目录选稿从当前稿件所在目录开始，取消返回保留正文且不写盘",
       "工具同名稿按目录和 ID 隔离，原生读取只协调命中稿，跨目录仅另存",
       "新稿命名沿用所选目录，起始目录从环境移除或切换后禁止写旧稿",
+      "显式选择真实同名子文件可打开保存，工具和列表共用绑定，创建及另存不允许猜测",
       "比较、丢弃和覆盖均显示受影响稿件，二次外改后禁止重复覆盖",
+      "注册表存在但会话、环境或资源暂不可查时不回退起始根，缺省注册表才兼容单根",
       "目录只取默认环境和会话授权的物理交集，拒绝私人路径、重定向和歧义写入",
-      "面板选择额外目录后自动保存到该目录，另存副本可选起始目录"
+      "移除起始根后保留会话锚、隔离同名稿，重启只从日志恢复且明确另存一次",
+      "覆盖已落盘但未收到回执，仅按原稿核对并清除待核对记录，不重写",
+      "面板冲突时移除起始根，只剩 B 仍先确认来源和目标，取消无写入",
+      "面板选择额外目录后自动保存到该目录，另存副本可选起始目录",
+      "首次保存回执丢失后又收到输入，重启确认旧写入仍保留后续草稿"
     ],
     "native.test.mjs": [
       "apply_patch 与 str_replace_editor 也按活动文稿接管，保留原始参数对象",
@@ -266,6 +272,7 @@
       "未决保存重启后仅查看再断线不重写，用户明确保存后才落盘",
       "空闲后释放正文，切回可重做，外部改稿后不还原过期历史",
       "空闲释放 200 个会话，保留订阅、组词、在途操作和未保存稿，重载核对磁盘",
+      "首帧订阅先到，初始磁盘核对完成前不把旧版本交给用户编辑",
       "首页点击文稿时订阅先到不能误报关闭，外部文件与冲突草稿同时保留"
     ],
     "tests/test_regressions.py": [
@@ -315,13 +322,13 @@
     "files.test.mjs": "65e3eb2ce123dcef758d29eea8ac62f3a05817defb1f3a7192c319151a2d482d",
     "index.test.mjs": "a24d48341136e0e3ffef98b521fe1c63eb266db9ed8a4d9744eaeb532f0fa65a",
     "markdown.test.mjs": "b0758218aaf2fa452a3d7a4f7ee83b7198c589ea321025b595490cd227870270",
-    "multidir.test.mjs": "06cad2c779d2e2fea73c31bc2162c8826243857783380d7bd3b985621c8247ee",
+    "multidir.test.mjs": "d7c0ffeeb4576b7f517012175f677900f135f4afc17fc31f778ee29f62732e94",
     "native.test.mjs": "1a9c4306cefe34a88161bd450441cbfe35e496176c1f581304a4a894fd71b929",
     "policy.test.mjs": "85d7a99cc98bf99f1af531d0b6415027c623cd55556d5495678c0547ba7717c1",
     "product-regression.test.mjs": "e2cdeac278a3041b25925f1c4785a18f5a01d65ed26014133bc1b910f8a4aba2",
     "regression.test.mjs": "21cf84bcb2ae045c2e41a4224e8e571e82a54b320e7f95db4194155482be342f",
     "release.test.mjs": "4182defeac2cd4ad3a2f7fc24bd3144165a654a3c1b8b21b135bb934f520498f",
-    "replica.test.mjs": "2a97795f53024d7ad6c588038544b20d8f64fe0f85cbfcbe7db64bfd83d3ded2",
+    "replica.test.mjs": "01fd70b8777a47e3f4325800d50c43d40c78ff6ad2c14ac92b0dbd365ab62285",
     "tests/check-plugin.mjs": "981397004b46e0e0f03f1f3813da6a857626a6fbf5fbf8663039ec62d5d40a24",
     "tests/helpers/client-harness.mjs": "d52da680d9fab8dac6bd5f146b9d49187bdcb9a303fcad18bc75e5bab50be5cb",
     "tests/helpers/dsh-tools-stub.mjs": "bbf8cfefa64ee0de56c95f5637075c4f54a738c787517503a81fbf735301e3de",

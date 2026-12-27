@@ -290,3 +290,26 @@ test('历史写入失败保留内存并重试，缓存损坏仍可打开原稿',
   assert.equal(m.snapshot().canUndo,false)
   assert.equal(existsSync(file),false)
 })
+
+test('首帧订阅先到，初始磁盘核对完成前不把旧版本交给用户编辑',async t=>{
+  const {service,left,control,received}=await pair()
+  t.after(()=>service.dispose())
+  const request=service.request.bind(service)
+  const gate=Promise.withResolvers()
+  service.request=async a=>{
+    if(a.action==='snapshot')await gate.promise
+    return request(a)
+  }
+  const ready=left.restore(),stop=left.watch()
+  t.after(stop)
+  await tick()
+  assert.equal(received[0].state.text,'原文')
+  assert.ok(!left.snapshot().path)
+  control.put('/work/a.md','新版本')
+  gate.resolve()
+  await ready
+  assert.equal(left.snapshot().text,'新版本')
+  left.manual('首次输入')
+  assert.equal(await left.save(),true)
+  assert.equal(control.files.get('/work/a.md').text,'首次输入')
+})

@@ -27,8 +27,13 @@ function policyFor(ctx,sid){
 }
 function resources(ctx,sid){
   const registry=ctx.get?ctx.get('workspaceRegistry'):ctx.workspaceRegistry
-  const id=registry?.resolveBySession(sid)?.defaultEnvironmentId
-  return id&&registry.environments.get(id)?.resources
+  // Only hosts without a registry use the legacy single-root contract.
+  if(registry==null)return
+  try{
+    const id=registry.resolveBySession(sid)?.defaultEnvironmentId
+    const entries=id&&registry.environments.get(id)?.resources
+    return Array.isArray(entries)?entries:[]
+  }catch{return []}
 }
 function allowed(ctx,sid,primary,path,policy){
   return (!policy?.sessionId||policy.sessionId===sid)&&
@@ -37,31 +42,37 @@ function allowed(ctx,sid,primary,path,policy){
     resources(ctx,sid)?.some(r=>r.kind==='dir'&&r.path===path)
 }
 export async function workspaceRoots(ctx,sid,signal){
-  const primary=await primaryRoot(ctx,sid,signal),roots=[primary]
+  return (await workspaceScope(ctx,sid,signal)).roots
+}
+export async function workspaceScope(ctx,sid,signal){
+  const anchor=await primaryRoot(ctx,sid,signal),roots=[]
+  const entries=resources(ctx,sid)
+  if(entries===undefined)return {anchor,roots:[anchor]}
+  if(!entries.length)return {anchor,roots}
+  if(entries.some(r=>r?.kind==='dir'&&same(anchor,r.path)))roots.push(anchor)
   // Only inspect paths named by this session's environment. Private grants are not a catalog.
   try{
-    const entries=resources(ctx,sid)
-    if(!Array.isArray(entries))return roots
     const policy=policyFor(ctx,sid)
     for(const entry of entries){
       const path=entry?.path
       if(entry?.kind!=='dir'||typeof path!=='string'||!isAbsolute(path)||roots.some(r=>same(r,path))||
-        !allowed(ctx,sid,primary,path,policy))continue
+        !allowed(ctx,sid,anchor,path,policy))continue
       try{
         if(same(path,await realpath(path))&&(await stat(path)).isDirectory()&&
-          allowed(ctx,sid,primary,path,policyFor(ctx,sid)))roots.push(path)
+          allowed(ctx,sid,anchor,path,policyFor(ctx,sid)))roots.push(path)
       }catch{}
     }
-  }catch{return [primary]}
-  if(roots.length>1&&await primaryRoot(ctx,sid,signal)!==primary)throw unavailable()
-  return roots
+  }catch{ /* No additional grants. */ }
+  if(await primaryRoot(ctx,sid,signal)!==anchor)throw unavailable()
+  const current=resources(ctx,sid)
+  return {anchor,roots:roots.filter(path=>current?.some(r=>r?.kind==='dir'&&same(path,r.path)))}
 }
 export async function workspaceRoot(ctx,sid,expected,signal,anchor){
-  const roots=await workspaceRoots(ctx,sid,signal)
-  if(anchor!==undefined&&roots[0]!==anchor||expected!==undefined&&!roots.includes(expected))throw unavailable()
-  return expected??roots[0]
+  const {roots,anchor:primary}=await workspaceScope(ctx,sid,signal)
+  if(anchor!==undefined&&primary!==anchor||!roots.includes(expected??primary))throw unavailable()
+  return expected??primary
 }
-export function location(roots,root,path){
+export function location(roots,root,path,existing=false){
   const absolute=typeof path==='string'&&isAbsolute(path)
   if(typeof path==='string'&&path.split(/[\\/]/).includes('..'))throw unavailable()
   const matches=absolute?roots.filter(r=>{
@@ -72,10 +83,10 @@ export function location(roots,root,path){
   if(selected.length!==1)throw Error('请明确工作区目录 root 和文稿路径 path')
   root=selected[0]
   if(absolute)path=relative(root,path).replaceAll('\\','/')
-  // Never interpret another root label as a folder in this root.
+  // Only an explicitly located read may disambiguate an existing child file.
   if(typeof path==='string'){
     const parts=path.split(/[\\/]/).filter(part=>part&&part!=='.')
-    if(parts.length>1&&roots.some(r=>r!==root&&basename(r).toLowerCase()===parts[0].toLowerCase()))throw unavailable()
+    if(!existing&&parts.length>1&&roots.some(r=>r!==root&&basename(r).toLowerCase()===parts[0].toLowerCase()))throw unavailable()
     if(roots.length>1)path=parts.join('/')
   }
   return {root,path}
@@ -121,10 +132,10 @@ async function listDrafts(fs, root, detailed, nested) {
 }
 
 export async function document(ctx, {sessionId, action, path, text, version, signal, expectedRoot, expectedKey, anchor}) {
-  const roots=await workspaceRoots(ctx,sessionId,signal)
-  const primary=roots[0],workspaceId=expectedRoot??primary
+  const {roots,anchor:primary}=await workspaceScope(ctx,sessionId,signal)
+  const workspaceId=expectedRoot??primary
   if(!roots.includes(workspaceId)||anchor!==undefined&&anchor!==primary)throw unavailable()
-  const nested=roots.filter(dir=>inside(workspaceId,dir))
+  const nested=[...new Set([...roots,primary])].filter(dir=>inside(workspaceId,dir))
   if (action === 'list'||action==='catalog') return listDrafts(ctx.fs,await ctx.fs.resolve(workspaceId),action==='catalog',nested)
   if (typeof path !== 'string' || !manuscript.test(path) ||
       /[\x00-\x1f:]/.test(path.replace(/^[a-z]:[\\/]/i, '/')) ||
@@ -155,7 +166,7 @@ export async function document(ctx, {sessionId, action, path, text, version, sig
   // Never create A/B-extra/file when the grant for sibling B-extra disappears.
   if (action === 'create') {
     const parts=relative(workspaceId,fs.processPath(file)).split(/[\\/]/)
-    if(parts.length>1&&resources(ctx,sessionId)?.some(r=>r.kind==='dir'&&
+    if(parts.length>1&&[{kind:'dir',path:primary},...(resources(ctx,sessionId)??[])].some(r=>r.kind==='dir'&&
       !same(workspaceId,r.path)&&basename(r.path).toLowerCase()===parts[0].toLowerCase()))throw unavailable()
     // Some providers surface a generic write failure on collision.
     // The atomic createIfAbsent guard below still handles races.

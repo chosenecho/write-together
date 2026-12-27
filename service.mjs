@@ -3,10 +3,10 @@ import {promisify} from 'node:util'
 import {zstdCompress,zstdDecompressSync} from 'node:zlib'
 import {hash,randomUUID} from 'node:crypto'
 import {mkdir,readFile,unlink,writeFile} from 'node:fs/promises'
-import {join,basename} from 'node:path'
+import {join,basename,isAbsolute} from 'node:path'
 import {tmpdir} from 'node:os'
 import {createEditor,untitled} from './editor.mjs'
-import {document,namedPath,renameFile,workspaceRoot,workspaceRoots,location} from './files.mjs'
+import {document,namedPath,renameFile,workspaceRoot,workspaceRoots,workspaceScope,location} from './files.mjs'
 
 // Keep one copy of a revision shared by successive full replacements.
 const compress=promisify(zstdCompress)
@@ -113,16 +113,17 @@ export class Manuscripts {
     return this.documentPrefix(sid)+documentId
   }
   async openDocument(sid,path,expectedRoot){
-    const roots=await workspaceRoots(this.ctx,sid)
-    const selected=location(roots,expectedRoot,path)
+    const {roots,anchor}=await workspaceScope(this.ctx,sid)
+    if(!roots.includes(anchor)&&expectedRoot===undefined&&!isAbsolute(path??''))throw Error('请明确工作区目录 root')
+    const selected=location(roots,expectedRoot,path,expectedRoot!==undefined||isAbsolute(path??''))
     const root=selected.root
     path=selected.path
     if(typeof path!=='string'||!path)throw Error('文稿路径无效')
     // Validate the caller's path before coalescing aliases or accessing persisted drafts.
     const key=await this.target(root,path), slot=JSON.stringify([sid,root,key])
-    const disk=await document(this.ctx,{sessionId:sid,expectedRoot:root,expectedKey:key,action:'read',path})
+    const disk=await document(this.ctx,{sessionId:sid,anchor,expectedRoot:root,expectedKey:key,action:'read',path})
     if(this.opening.has(slot))return this.opening.get(slot)
-    const work=this.bindDocument(sid,root,path,key,disk.version,roots[0])
+    const work=this.bindDocument(sid,root,path,key,disk.version,anchor)
     this.opening.set(slot,work)
     try{return await work}finally{this.opening.delete(slot)}
   }
@@ -198,12 +199,14 @@ export class Manuscripts {
     throw Error('请选择其他名称')
   }
   async blank(sid,a){
-    const roots=await workspaceRoots(this.ctx,sid)
+    const {roots,anchor}=await workspaceScope(this.ctx,sid)
+    if(!roots.includes(anchor)&&a.root===undefined)throw Error('请明确工作区目录 root')
     const {root}=location(roots,a.root)
     const automatic=a.name===undefined
     const path=await this.available(root,namedPath(a.folder??'',a.name??(a.locale==='en'?'Untitled':'未命名'),a.extension??'.md'),automatic)
+    location([...new Set([anchor,...roots])],root,path)
     const id=randomUUID()
-    await this.table.put(this.recordKey(sid,id),{root,anchor:roots[0],path,version:'',revision:randomUUID(),hidden:false,fresh:true,automatic,pristine:true})
+    await this.table.put(this.recordKey(sid,id),{root,anchor,path,version:'',revision:randomUUID(),hidden:false,fresh:true,automatic,pristine:true})
     return this.frame(await this.load(sid,id))
   }
   async initial(b,proposed){
@@ -257,31 +260,32 @@ export class Manuscripts {
     const targetRoot=a.root===undefined?b.root:await this.scope(b.sid,a.root,b.anchor)
     if(rename&&(targetRoot!==b.root||a.destination!==undefined))throw Error('仅支持同目录重命名')
     if(rename && (s.nativeConflict||b.review&&!s.fresh))throw Error('请先核对冲突')
-    if(!rename&&s.fresh)throw Error('请先保存新稿')
+    const detached=!rename&&a.root!==undefined&&targetRoot!==b.root&&!(await workspaceRoots(this.ctx,b.sid)).includes(b.root)
+    if(!rename&&s.fresh&&(!detached||!s.dirty))throw Error('请先保存新稿')
     if(rename && s.dirty&&!s.fresh&&!await m.save())throw Error(m.snapshot().status)
     const current=m.snapshot()
     const filename=namedPath('',a.name??(leaf.slice(0,-ext.length)+(a.locale==='en'?'-copy':'-副本')),ext)
     const path=a.destination??(a.folder!==undefined&&(!rename||s.fresh)?namedPath(a.folder,filename,ext):
-      (folder?folder+'/':'')+filename)
+      (folder&&!detached?folder+'/':'')+filename)
     if(rename&&untitled(path))throw Error(namingPrompt)
     if(rename && path===s.path)return {}
     if(rename && path.toLowerCase()===s.path.toLowerCase())throw Error('请勿只修改字母大小写')
-    if(!rename)location(await workspaceRoots(this.ctx,b.sid),targetRoot,path)
+    if(!rename)location([...new Set([b.anchor,...await workspaceRoots(this.ctx,b.sid)])],targetRoot,path)
     const dest=await this.available(targetRoot,path,!a.destination&&!rename&&a.name===undefined,b.record)
-    if(s.fresh){
+    if(s.fresh&&!detached){
       b.automatic=false
       m.set({path:dest,status:'尚未创建文件 · '+dest})
       return {}
     }
     this.checkTarget(b,b.key)
     if(this.locks.has(b.key))throw Error('文件正在使用')
-    const key=b.key
+    const key=b.key??b.record
     this.locks.set(key,b)
     try{
       b.operation=a.action
-      const original=await document(this.ctx,{sessionId:b.sid,anchor:b.anchor,expectedRoot:b.root,expectedKey:b.key,action:'read',path:s.path})
+      const original=detached?s:await document(this.ctx,{sessionId:b.sid,anchor:b.anchor,expectedRoot:b.root,expectedKey:b.key,action:'read',path:s.path})
       if((a.diskVersion!==undefined&&original.version!==a.diskVersion)||(original.version!==current.version&&!s.nativeConflict))throw stale()
-      const raw=!rename&&s.dirty?s.bom+s.text.replace(/\n/g,s.eol):original.text
+      const raw=!rename&&(detached||s.dirty)?s.bom+s.text.replace(/\n/g,s.eol):original.text
       b.intentHash=hash('sha256',raw)
       b.pendingRoot=targetRoot
       await this.persist(b,dest)
@@ -309,7 +313,7 @@ export class Manuscripts {
         catch(e){b.unconfirmed=target.unconfirmed;throw e}
         b.unconfirmed=dest
         const copy=await this.openDocument(b.sid,dest,targetRoot)
-        if(s.dirty){
+        if(s.dirty&&!detached){
           m.set({dirty:false,version:undefined,nativeConflict:false})
           if(await m.refresh()===false){m.set(s);throw Error('原稿待核对，副本已保存 '+dest)}
         }
@@ -381,14 +385,15 @@ export class Manuscripts {
   }
   async routeOnce(sid,args,options){
     await this.admission(sid)
-    const roots=await workspaceRoots(this.ctx,sid)
+    const {roots,anchor}=await workspaceScope(this.ctx,sid)
     const selecting=['create','open','copy'].includes(args.action)
     if(!selecting&&args.root!==undefined)throw Error('当前操作沿用文稿所在工作区')
     const {root:routeRoot,path}=selecting&&(args.path||args.root!==undefined)
-      ?location(roots,args.root,args.path):{root:roots[0],path:args.path}
+      ?location(roots,args.root,args.path,args.action==='open'&&(args.root!==undefined||isAbsolute(args.path??''))):{root:anchor,path:args.path}
     const {action,text=action==='create'?'':undefined,document_id:specified}=args
     // A removed directory may still have recoverable drafts in this session.
     // Its former label must not become a new relative subfolder of the remaining root.
+    if(selecting&&!roots.includes(anchor)&&args.root===undefined&&!isAbsolute(args.path??''))throw Error('请明确工作区目录 root')
     if((action==='create'||action==='copy')&&typeof path==='string'){
       const parts=path.split(/[\\/]/).filter(p=>p&&p!=='.')
       if(parts.length>1){
@@ -402,7 +407,7 @@ export class Manuscripts {
     }
     args={...args,path,text}
     const {documents}=await this.request({sessionId:sid,action:'directory'})
-    for(const d of documents)d.root??=roots[0]
+    for(const d of documents)d.root??=anchor
     const turn=this.turns.get(sid)
     if(turn?.switched&&action!=='state')throw Error('文稿已关闭或切换，请确认目标')
     const a=this.assignment(sid)
@@ -416,18 +421,19 @@ export class Manuscripts {
     const meta={roots,active_document_id:target??null,
       ...(unclear&&{requires_clarification:true,notice:'无法确定修改哪篇。请直接在对话里用文件名和目录询问并结束本轮，不要继续调用工具。收到下一条消息后再处理。'}),
       documents:summary,references:a.quotes}
+    if(action==='state'&&!id&&!documents.length&&!roots.includes(anchor))return {success:true,...meta}
     if(action==='state'&&!id&&documents.length)return {success:true,...meta,status:'请确认目标文稿'}
     if(!id&&(change||action==='reveal')&&documents.length)throw Error('请先明确目标文稿')
     const load=id=>this.load(sid,this.documentId(id))
     const run=(id,params)=>this.execute(sid,{...params,documentId:this.documentId(id)},
-      {...options,expectedRoot:documents.find(d=>d.id===id)?.root??roots[0]})
+      {...options,expectedRoot:documents.find(d=>d.id===id)?.root??anchor})
     const present=async(id,action)=>{
       const b=await load(id)
       if(action==='open')await this.execute(sid,{action:'snapshot',documentId:b.documentId},{client:true})
       await serial(b,async()=>{b.hidden=false;await this.persist(b);this.publish(b)})
       const result=await this.execute(sid,{action:'state',documentId:b.documentId})
-      const primary=await this.load(sid)
-      const candidates=[...primary.views.values()].filter(v=>!a.windowId||v.windowId===a.windowId)
+      const primary=roots.includes(this.table.get(sid)?.root??anchor)?await this.load(sid):undefined
+      const candidates=[...primary?.views.values()??[]].filter(v=>!a.windowId||v.windowId===a.windowId)
       const view=candidates.length===1?candidates[0]:undefined
       let ok=false
       if(view)ok=await this.display(primary,view,action,undefined,undefined,id)
@@ -456,15 +462,15 @@ export class Manuscripts {
         }
       }
       if(!path||untitled(path))return nameRequired()
-      if(documents.length||roots.length>1){
+      if(documents.length||roots.length>1||routeRoot!==anchor){
         const r=await this.allocate(async()=>{
-          await this.createVerified({root:routeRoot,anchor:roots[0],sid,signal:options.signal},path,text)
+          await this.createVerified({root:routeRoot,anchor,sid,signal:options.signal},path,text)
           return this.openDocument(sid,path,routeRoot)
         })
         return present(r.documentId??'legacy',action)
       }
     }
-    if(action==='open'&&(documents.length||roots.length>1)){
+    if(action==='open'&&(documents.length||roots.length>1||routeRoot!==anchor)){
       const r=await this.openDocument(sid,path,routeRoot)
       return present(r.documentId??'legacy',action)
     }
@@ -479,7 +485,7 @@ export class Manuscripts {
     return {...result,...(result.path&&{document_id:id??'legacy'}),...(action==='state'&&meta)}
   }
   async prepareNative(sid){
-    if(this.has(sid))await this.load(sid)
+    if(this.has(sid))await this.load(sid).catch(e=>{if(e.code!=='WRITING_ROOT_UNAVAILABLE')throw e})
     const prefix=this.documentPrefix(sid)
     for(const record of this.table.keys()){
       if(!record.startsWith(prefix))continue
@@ -604,29 +610,39 @@ export class Manuscripts {
     this.active.delete(b.record)
     this.books.delete(b.record)
   }
-  async load(sid,documentId){
+  // Only the session binding authorizes access to its journal. File operations
+  // still require current membership, including when the anchor itself is gone.
+  async journalScope(sid,root,anchor){
+    const scope=await workspaceScope(this.ctx,sid)
+    if(this.closed||scope.anchor!==anchor)throw Error('文稿工作区已切换')
+    return scope.roots.includes(root)
+  }
+  async load(sid,documentId,recovery=false){
     const record=this.recordKey(sid,documentId)
     const row=this.table.get(record)
-    const root=await this.scope(sid,row?.root,row?.anchor??row?.root)
+    const detached=recovery&&row?.path&&(row.draft!==undefined||this.books.has(record))&&
+      !await this.journalScope(sid,row.root,row.anchor??row.root)
+    const root=detached?row.root:await this.scope(sid,row?.root,row?.anchor??row?.root)
     if(!this.books.has(record)){
-      const init=this.initialize(sid,root,record,documentId)
+      const init=this.initialize(sid,root,record,documentId,detached)
       this.books.set(record,init)
       init.catch(()=>this.books.delete(record))
     }
     const b=await this.books.get(record)
     this.idle(b)
     if(b.root!==root||b.anchor!==(row?.anchor??root))throw Error('工作区已切换')
+    if(!detached&&row?.path&&!row.fresh&&!b.key)b.key=await this.target(root,row.path)
     return b
   }
-  async initialize(sid,root,record,documentId){
+  async initialize(sid,root,record,documentId,detached){
     let row=this.table.get(record)
     if(documentId && !row)throw Error('文稿不属于当前会话')
     if(row && row.root!==root)throw Error('原稿工作区已变更')
     const anchor=row?.anchor??root
-    if(row?.pending&&row.intentHash&&['initial','rename','duplicate'].includes(row.operation)){
+    if(!detached&&row?.pending&&row.intentHash&&['initial','rename','duplicate'].includes(row.operation)){
       // Never replay a destructive step after interruption. Rebind only with
       // matching bytes and a confirmed missing source for completed renames.
-      const read=path=>document(this.ctx,{sessionId:sid,expectedRoot:root,action:'read',path}).catch(()=>null)
+      const read=path=>document(this.ctx,{sessionId:sid,anchor,expectedRoot:root,action:'read',path}).catch(()=>null)
       const pendingRoot=row.pendingRoot??root
       const destination=pendingRoot===root?await read(row.pending):null
       await this.scope(sid,root,anchor)
@@ -638,7 +654,7 @@ export class Manuscripts {
           (row.operation==='initial'||row.operation==='rename'&&await absent(row.path))){
         row={...row,path:row.pending,version:destination.version,fresh:false,revision:randomUUID(),
           previous:row.operation==='rename'?row.path:row.previous,pristine:false,
-          operation:undefined,pending:undefined,draft:undefined,intentHash:undefined,intentId:undefined}
+          operation:undefined,pending:undefined,draft:row.draft===destination.text.replace(/^\uFEFF/,'').replace(/\r\n?/g,'\n')?undefined:row.draft,intentHash:undefined,intentId:undefined}
         await this.table.put(record,row)
       }else if(pendingRoot===root&&!destination&&await absent(row.pending)){
         row={...row,pending:undefined,operation:undefined}
@@ -664,7 +680,7 @@ export class Manuscripts {
         const result=await document(this.ctx,{...data,signal:b.signal,anchor,expectedRoot:root,
           expectedKey:write?key:data.path===b.m.snapshot().path?b.key:undefined})
         if(write){
-          const disk=await document(this.ctx,{sessionId:sid,expectedRoot:root,expectedKey:key,action:'read',path:data.path})
+          const disk=await document(this.ctx,{sessionId:sid,anchor,expectedRoot:root,expectedKey:key,action:'read',path:data.path})
           if(disk.version!==result.version||disk.text!==data.text)throw Error('保存结果待核对')
         }
         return result
@@ -681,7 +697,14 @@ export class Manuscripts {
     b.intentHash=row?.intentHash
     b.intentId=row?.intentId
     b.previous=row?.previous
-    if(row?.fresh){
+    if(detached){
+      b.review=true
+      b.unconfirmed=row.pending
+      b.key=row.targetKey
+      b.m.set({path:row.path,workspaceId:root,filePath:row.filePath??(row.fresh?'draft:'+documentId:join(root,row.path)),
+        fresh:!!row.fresh,text:row.draft,dirty:true,version:row.version,bom:row.bom??'',eol:row.eol??'\n',
+        nativeConflict:!row.fresh,error:true,status:'原目录不可用'})
+    }else if(row?.fresh){
       b.unconfirmed=row.pending
       b.review=row.draft!==undefined||!!row.pending
       b.m.set({path:row.path,workspaceId:root,filePath:'draft:'+documentId,fresh:true,text:row.draft??'',
@@ -696,6 +719,13 @@ export class Manuscripts {
         b.review=true
         const conflict=row.version!==disk.version
         b.m.set({nativeConflict:conflict,error:conflict,status:conflict?'磁盘版本已变化，请核对草稿':'已恢复草稿，尚未保存'})
+      }
+      if(row.pending===row.path&&!row.operation&&row.draft===disk.text&&row.version!==disk.version&&
+          row.targetKey===b.key&&row.bom===disk.bom&&row.eol===disk.eol){
+        // A lost replace receipt must never trigger a second write.
+        b.revision=randomUUID()
+        await this.persist(b)
+        row=this.table.get(record)
       }
       if(row.pending){b.unconfirmed=row.pending;b.review=true}
       if(row.pending)b.m.set({status:'保存结果待核对，请检查 '+(row.path===row.pending?row.path:row.path+' 和 '+row.pending),error:true})
@@ -721,7 +751,9 @@ export class Manuscripts {
   async persist(b,pending=b.unconfirmed){
     const s=b.m.snapshot()
     await this.table.put(b.record,{root:b.root,anchor:b.anchor,pendingRoot:pending?b.pendingRoot:undefined,path:s.path,version:s.version??'',revision:b.revision,
-      hidden:b.hidden,fresh:!!s.fresh,pristine:b.pristine,automatic:b.automatic,previous:b.previous,operation:b.operation,...(pending&&{intentId:b.intentId,intentHash:b.intentHash}),...(s.dirty && {draft:s.text}),...(pending && {pending})})
+      hidden:b.hidden,fresh:!!s.fresh,pristine:b.pristine,automatic:b.automatic,previous:b.previous,operation:b.operation,
+      ...(pending&&{pending,intentId:b.intentId,intentHash:b.intentHash}),
+      ...(s.dirty&&{draft:s.text,filePath:s.filePath,targetKey:b.key,bom:s.bom,eol:s.eol})})
   }
   publish(b){
     const s=b.m.snapshot()
@@ -756,7 +788,7 @@ export class Manuscripts {
     return {documentId:b.documentId,instance:this.instance,seq:b.seq,revision:b.revision,generation:b.generation,state,hidden:b.hidden}
   }
   async *watch({sessionId,owner,documentId,windowId},signal){
-    const b=await this.load(sessionId,documentId)
+    const b=await this.load(sessionId,documentId,true)
     if(!owner)throw Error('缺少窗口标识')
     const v={owner,windowId}
     b.views.get(owner)?.wake?.()
@@ -766,7 +798,7 @@ export class Manuscripts {
       let seq=-1
       while(!signal.aborted && !this.closed && b.views.get(owner)===v){
         if(seq!==b.seq){
-          await this.scope(sessionId,b.root,b.anchor)
+          await this.journalScope(sessionId,b.root,b.anchor)
           seq=b.seq
           const resume=b.resume===b.m.epoch() && !b.hidden
           delete b.resume
@@ -810,9 +842,9 @@ export class Manuscripts {
       return {}
     }
     if(action==='changes'){
-      const roots=await workspaceRoots(this.ctx,sid),changes=[]
+      const {roots,anchor}=await workspaceScope(this.ctx,sid),changes=[]
       for(const {book:b} of this.active.values()){
-        if(b.sid!==sid||b.anchor!==roots[0]||!roots.includes(b.root))continue
+        if(b.sid!==sid||b.anchor!==anchor||!roots.includes(b.root))continue
         const {history,cursor}=b.m.historyState()
         history.forEach(({turnId,writes},i)=>{
           if(!turnId?.startsWith(sid+':'))return
@@ -823,10 +855,11 @@ export class Manuscripts {
     }
     if(action==='roots')return {roots:await workspaceRoots(this.ctx,sid)}
     if(action==='catalog'){
-      const roots=await workspaceRoots(this.ctx,sid)
-      const root=a.root===undefined?roots[0]:location(roots,a.root).root
-      const data=await document(this.ctx,{sessionId:sid,action,expectedRoot:root,anchor:roots[0]})
-      await this.scope(sid,root,roots[0])
+      const {roots,anchor}=await workspaceScope(this.ctx,sid)
+      if(!roots.length&&a.prefer)return {paths:[],directories:[],roots,partial:true}
+      const root=a.root===undefined||a.prefer&&!roots.includes(a.root)?roots[0]:location(roots,a.root).root
+      const data=await document(this.ctx,{sessionId:sid,action,expectedRoot:root,anchor})
+      await this.scope(sid,root,anchor)
       return {...data,roots,root}
     }
     if(action==='newDraft'||action==='rescue'){
@@ -834,12 +867,14 @@ export class Manuscripts {
       if(a.id&&this.toolCalls.has(key))return this.toolCalls.get(key)
       const created=this.allocate(async()=>{
         if(action==='newDraft')return this.blank(sid,a)
-        const b=await this.load(sid,a.documentId)
+        const b=await this.load(sid,a.documentId,true)
         const s=b.m.snapshot()
         if(!s.path||typeof a.text!=='string'||s.path!==a.path)throw Error('请重新选择暂存')
-        const path=await this.available(b.root,s.path.replace(/(\.[^.]+)$/,'-恢复-'+Date.now()+'$1'),true)
-        await this.createVerified({sid,root:b.root,anchor:b.anchor},path,s.bom+a.text.replace(/\n/g,s.eol))
-        const copy=await this.openDocument(sid,path,b.root)
+        const root=await this.scope(sid,a.root??b.root,b.anchor)
+        if(a.revision!==undefined&&a.revision!==b.revision)throw stale()
+        const path=await this.available(root,(root===b.root?s.path:basename(s.path)).replace(/(\.[^.]+)$/,'-恢复-'+Date.now()+'$1'),true)
+        await this.createVerified({sid,root,anchor:b.anchor},path,s.bom+a.text.replace(/\n/g,s.eol))
+        const copy=await this.openDocument(sid,path,root)
         return {documentId:copy.documentId,path}
       })
       if(a.id)this.toolCalls.set(key,created)
@@ -847,23 +882,29 @@ export class Manuscripts {
       return created
     }
     if(action==='directory'){
-      const roots=await workspaceRoots(this.ctx,sid),prefix=this.documentPrefix(sid)
-      const documents=[]
+      const {roots,anchor}=await workspaceScope(this.ctx,sid),prefix=this.documentPrefix(sid)
+      const documents=[],recoveries=[]
       for(const record of this.table.keys()){
         if(record!==sid&&!record.startsWith(prefix))continue
         const row=this.table.get(record)
-        if((row.anchor??row.root)!==roots[0]||!roots.includes(row.root)||!row.path)continue
-        documents.push({...(roots.length>1&&{root:row.root}),id:record===sid?'legacy':record.slice(prefix.length),path:row.path,
+        if((row.anchor??row.root)!==anchor||!row.path)continue
+        if(!roots.includes(row.root)){
+          if(row.draft!==undefined)recoveries.push({root:row.root,path:row.path,id:record===sid?'legacy':record.slice(prefix.length)})
+          continue
+        }
+        documents.push({...((roots.length>1||row.root!==anchor)&&{root:row.root}),id:record===sid?'legacy':record.slice(prefix.length),path:row.path,
           fresh:!!row.fresh,hidden:row.hidden,dirty:row.draft!==undefined,pending:row.pending,...(row.fresh&&row.draft&&{preview:row.draft.slice(0,80)})})
       }
-      return {documents}
+      return {documents,...(recoveries.length&&{recoveries})}
     }
     if(action==='openDocument')return this.openDocument(sid,a.path,a.root)
     // Text from a bound live editor can still be journalled after its directory
     // disappears. This path cannot read, create, replace or redirect a file.
     if(action==='edit'&&this.books.has(this.recordKey(sid,a.documentId)))
       return this.execute(sid,a,{client:true,id:a.id,journal:true})
-    const b=await this.load(sid,a.documentId),v=b.views.get(owner)
+    const recover=['snapshot','view','pending','duplicate','edit'].includes(action)
+    const b=await this.load(sid,a.documentId,recover),v=b.views.get(owner)
+    if(action==='snapshot'&&!await this.journalScope(sid,b.root,b.anchor))return this.frame(b)
     if(action==='quotation'){
       const text=b.m.snapshot().text
       if(revision!==b.revision||!Number.isSafeInteger(a.start)||!Number.isSafeInteger(a.end)||a.start<0||a.end<=a.start||a.end>text.length)throw stale()
@@ -897,13 +938,14 @@ export class Manuscripts {
       return {}
     }
     if(!['snapshot','edit','save','create','open','copy','undo','redo','hide','resolve','rename','duplicate','acknowledge'].includes(action))throw Error('未知请求')
-    return this.execute(sid,a,{client:true,id:a.id})
+    const copyOut=action==='duplicate'&&a.root!==undefined&&a.root!==b.root
+    return this.execute(sid,a,{client:true,id:a.id,journal:copyOut||action==='edit'})
   }
   async execute(sid,args,options={}){
     const {action,owner}=args
     if(options.client&&['create','open','copy'].includes(action)){
-      const roots=await workspaceRoots(this.ctx,sid)
-      if(roots.length>1||args.root!==undefined)throw Error('请通过文稿选择页明确工作区目录')
+      const {roots,anchor}=await workspaceScope(this.ctx,sid)
+      if(roots.length!==1||roots[0]!==anchor||args.root!==undefined)throw Error('请通过文稿选择页明确工作区目录')
     }
     if(args.documentId!==undefined && ['create','open','copy'].includes(action))throw Error('已绑定的文稿不能替换目标')
     const b=options.journal?await this.books.get(this.recordKey(sid,args.documentId)):await this.load(sid,args.documentId)
@@ -916,7 +958,10 @@ export class Manuscripts {
     if(id && b.receipts.has(id))return b.receipts.get(id)
     const work=serial(b,async()=>{
       if(!options.journal)await this.scope(sid,b.root,b.anchor)
-      else if(this.closed||this.books.get(b.record)===undefined||!args.revision)throw stale()
+      else {
+        if(this.closed||this.books.get(b.record)===undefined||!args.revision)throw stale()
+        await this.journalScope(sid,b.root,b.anchor)
+      }
       options.signal?.throwIfAborted()
       if(action!=='nativeEnd' && epoch!==b.m.epoch())throw stale()
       b.signal=options.signal

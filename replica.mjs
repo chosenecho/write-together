@@ -14,7 +14,7 @@ export function connect(ctx,remote){
 export function replica(sessionId,ready,window,documentId,windowId){
   const owner=crypto.randomUUID()
   let exposed=true
-  let instance,quoted,seq=-1,revision,generation,subscription,tail=Promise.resolve(),unsent=false,serial=0
+  let initialRead,instance,quoted,seq=-1,revision,generation,subscription,tail=Promise.resolve(),unsent=false,serial=0
   async function rpc(action,data={}){
     const api=await ready
     const result=await api.writingTogether.request(JSON.stringify({sessionId,owner,documentId,action,revision,id:crypto.randomUUID(),...data}))
@@ -119,6 +119,12 @@ export function replica(sessionId,ready,window,documentId,windowId){
         if(!live())break
         const r=JSON.parse(frame.value)
         frame.accept()
+        // The initial snapshot may still be checking the disk. Do not expose
+        // an older watch frame as editable while that check advances revision.
+        if(!instance&&initialRead){
+          await initialRead
+          if(!live())break
+        }
         if(r.instance===instance && r.seq<seq)continue
         const applied=accept(r)
         report()
@@ -139,11 +145,15 @@ export function replica(sessionId,ready,window,documentId,windowId){
       m.flushStash()
     }
   }
-  const refresh=()=>enqueue(async()=>{
-    const r=await rpc('snapshot')
-    accept(r)
-    report()
-  }).catch(failure)
+  const refresh=()=>{
+    const read=enqueue(async()=>{
+      const r=await rpc('snapshot')
+      accept(r)
+      report()
+    }).catch(failure)
+    if(!instance)initialRead=read
+    return read
+  }
   return {...m,report,expose(value){exposed=value;report()},revision:()=>revision,rpc,watch,refresh,restore:refresh,
     async save(){
       const s=m.snapshot()

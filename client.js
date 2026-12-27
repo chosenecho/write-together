@@ -304,7 +304,7 @@ export function createClient(require, makeEditor=createEditor, window=globalThis
     const run=action=>page.act(action,{diskVersion:disk?.version,initial,candidate,onChanged:value=>{setDisk(value);warn(true)}})
     const blocked=page.busy||stale||changed||(!candidate&&!disk)
     const footer=h('div',{style:{...row,justifyContent:'flex-end'}},
-      !initial.fresh&&h(Button,{disabled:blocked,onClick:()=>run(candidate?'rescue':'copy')},compare?t('copyMine'):t('copy')),
+      !initial.fresh&&h(Button,{disabled:blocked&&!(readIssue==='locationLost'&&!page.busy&&!stale&&!changed),onClick:()=>run(candidate?'rescue':'copy')},compare?t('copyMine'):t('copy')),
       h(Button,{'data-modal-autofocus':'',disabled:page.busy,onClick:cancel},compare?t('returnEditor'):t('cancel')),
       !compare&&h(Button,{disabled:blocked,style:{color:'var(--dsw-alias-state-error-primary)'},onClick:()=>run(discard?'discard':'overwrite')},discard?t('discard'):t('overwrite')))
     return h(Modal,{open:true,className:compare?'kw-wide':'',title:compare?t('compare'):discard?t('discardTitle'):t('overwriteTitle'),closeLabel:t('close'),footer,onClose:cancel},
@@ -489,6 +489,7 @@ export function createClient(require, makeEditor=createEditor, window=globalThis
       s.path&&h(Toolbar,{m,s,page}),
       location&&!s.nativeConflict&&!s.review&&!s.recoveryConflict&&h('small',{className:'kw-location',title:location.full},[location.folder,location.name].filter(Boolean).join(' / ')),
       page?.error&&!page.modal&&(!s.error||s.nativeConflict)&&h('div',{role:'alert'},message(page.error)),
+      page&&s.fresh&&s.dirty&&!s.pendingPath&&s.error&&h(Button,{disabled:page.busy,onClick:()=>page.act('rescueCurrent')},t('copyCurrent')),
       page&&s.pendingPath&&(s.fresh||s.pendingRoot||s.path!==s.pendingPath)&&h('div',{role:'alert',className:'kw-recovery'},
         h('span',null,t('checkFiles',{files:[...new Set([s.path,s.pendingRoot?s.pendingRoot+'/'+s.pendingPath:s.pendingPath])].join(' · ')})),
         h(Button,{disabled:page.busy,onClick:()=>page.choose(s.pendingPath,undefined,s.pendingRoot??s.workspaceId)},t('viewTarget')),
@@ -687,17 +688,17 @@ export function createClient(require, makeEditor=createEditor, window=globalThis
     }
     function Destination({page,choice,m}){
       const [root,choose]=useState(choice.root)
-      const source=choice.kind==='copy'?choice.source:null
+      const source=choice.kind==='create'?null:choice.source
       const state=useSyncExternalStore(m.subscribe,m.snapshot)
       const stale=source&&changedFile(source,state)
-      const label=t(choice.kind)
+      const label=t(source?'copy':'create')
       return h(Modal,{open:true,title:label,closeLabel:t('close'),onClose:()=>{if(!page.busy)page.options(null)},
         footer:h('div',{style:row},h(Button,{'data-modal-autofocus':'',disabled:page.busy,onClick:()=>page.options(null)},t('cancel')),
           h(Button,{...primary,disabled:page.busy||!!stale||!root,onClick:()=>page.act(choice.kind,{...choice.opts,root,source})},label))},
         h('div',{style:{display:'grid',gap:14,minWidth:0}},
           source&&h(FileIdentity,{state:source,roots:choice.roots,label:t('sourceDraft')}),
           h(RootChoice,{roots:choice.roots,value:root,choose,disabled:page.busy,label:t('targetFolder')}),
-          root&&h('div',{style:{fontSize:12,marginTop:-8,overflowWrap:'anywhere',color:'var(--dsw-alias-label-secondary)'}},root),
+          root&&h('div',{style:{fontSize:12,marginTop:-8,overflowWrap:'anywhere',color:'var(--dsw-alias-label-secondary)'}},choice.roots.length===1&&t('targetFolder')+' · ',root),
           source&&h('div',{style:{fontSize:13}},t('copyPlan')),
           stale&&h('div',{role:'alert'},t('reviewSource'))),
         page.error&&h('div',{role:'alert'},message(page.error)))
@@ -712,8 +713,8 @@ export function createClient(require, makeEditor=createEditor, window=globalThis
       const origin=useSyncExternalStore(m.subscribe,m.snapshot)
       useEffect(()=>{
         let live=true
-        Promise.all([m.rpc('catalog',{root:directory}),m.rpc('directory')]).then(([data,{documents}])=>{
-          if(live)set({...data,documents})
+        Promise.all([m.rpc('catalog',{root:directory,prefer:true}),m.rpc('directory')]).then(([data,{documents,recoveries}])=>{
+          if(live)set({...data,documents,recoveries})
         },()=>{if(live)set(false)})
         return ()=>{live=false}
       },[version,directory])
@@ -764,10 +765,12 @@ export function createClient(require, makeEditor=createEditor, window=globalThis
           .kw-library button span{overflow-wrap:anywhere;white-space:normal}
         `),
         h('div',{style:row},page.id&&button(t('back',{name:[currentFile.folder,currentFile.name].filter(Boolean).join(' / ')}),page.back,{title:currentFile.full,style:{minWidth:0,overflowWrap:'anywhere'}}),
-          h('div',{style:{marginLeft:'auto'}},button(t('create'),()=>page.act('create',{root:catalog.root}),{...primary,disabled:page.busy||!catalog}))),
+          h('div',{style:{marginLeft:'auto'}},button(t('create'),()=>page.act('create',{root:catalog.root}),{...primary,disabled:page.busy||!catalog?.root}))),
         h(RootChoice,{roots:catalog?.roots,value:catalog?.root,disabled:page.busy,choose:root=>{
           set(null);choose(root);filter('');page.clearError()
         }}),
+        catalog?.recoveries?.map(d=>h(Button,{key:d.id,disabled:page.busy,onClick:()=>page.choose(d.path,d.id,d.root)},
+          t('drafts')+' · '+d.root+' / '+d.path)),
         page.id&&origin.error&&h('small',{role:'alert'},message(origin.status)),
         h('div',{style:{...row,justifyContent:'space-between'}},h('h2',null,t('library')),button(t('refresh'),refresh)),
         h('input',{ref:searchBox,'aria-controls':listId,'aria-activedescendant':index>=0?listId+'-'+index:undefined,'aria-label':t('search'),placeholder:t('filter'),value:query,autoFocus:true,onChange:e=>filter(e.target.value),
@@ -897,15 +900,16 @@ export function createClient(require, makeEditor=createEditor, window=globalThis
         try{
           let target
           const before=m.snapshot()
-          if((kind==='copy'||kind==='create')&&opts.root===undefined){
+          if(['copy','create','rescue','rescueCurrent'].includes(kind)&&opts.root===undefined){
             const {roots}=await m.rpc('roots')
             if(!current())return
-            if(kind==='copy'&&before.workspaceId&&!roots.includes(before.workspaceId))throw Error('原目录不可用')
-            if(roots.length>1){
-              options({kind,opts,roots,source:before,root:roots.includes(before.workspaceId)?before.workspaceId:roots[0]})
+            if(!roots.length)throw Error('原目录不可用')
+            const detached=before.workspaceId&&!roots.includes(before.workspaceId)
+            if(detached||roots.length>1&&['copy','create'].includes(kind)){
+              options({kind,opts:detached?{...opts,diskVersion:undefined}:opts,roots,source:before,root:roots.includes(before.workspaceId)?before.workspaceId:roots[0]})
               return
             }
-            opts={...opts,root:roots[0]}
+            opts={...opts,root:before.workspaceId??roots[0]}
           }
           if(opts.source&&changedFile(opts.source,m.snapshot()))throw Error('版本已变化，请重新核对。')
           if(opts.initial){
@@ -932,7 +936,7 @@ export function createClient(require, makeEditor=createEditor, window=globalThis
           else if(kind==='create')target=(await m.rpc('newDraft',{locale:lang(),root:opts.root})).documentId
           else if(kind==='rescue'||kind==='rescueCurrent'){
             const {recoveryConflict:stash,text,path}=m.snapshot()
-            const copy=await m.rpc('rescue',{path,text:kind==='rescue'?stash.text:text})
+            const copy=await m.rpc('rescue',{path,root:opts.root,text:kind==='rescue'?stash.text:text})
             if(kind==='rescue'&&m.snapshot().recoveryConflict===stash)await m.discardStash()
             target=copy.documentId
           }

@@ -1,5 +1,5 @@
 // Coordinate the session manuscript even when there is no mounted view. Leave tool arguments, permissions and results to Harness.
-import {workspaceRoot,workspaceRoots,writePolicy} from './files.mjs'
+import {workspaceRoot,workspaceScope,writePolicy} from './files.mjs'
 import {randomUUID} from 'node:crypto'
 import {basename,dirname,isAbsolute,matchesGlob,relative,resolve} from 'node:path'
 
@@ -75,7 +75,7 @@ export function nativeBridge(ctx,request,active,onFailure=()=>{},guard) {
     // Capture the open DSH turn before any await. Appended messages share its start sequence.
     const start=ctx.agents?.turnBoundaryOf(session).openTurnStartSeq
     const turnId=Number.isSafeInteger(start) && start>=0 ? sid+':'+start : undefined
-    const roots=await workspaceRoots(ctx,sid,exec.signal),workspace=roots[0]
+    const {roots,anchor:workspace}=await workspaceScope(ctx,sid,exec.signal)
     const cwd=exec.name==='str_replace_editor'?undefined:ctx.workingDirectory?await ctx.workingDirectory.ensure(exec.agent,exec.signal):workspace
     const files=new Map(),resolvedPaths=new Map()
     for(const path of names){
@@ -86,7 +86,7 @@ export function nativeBridge(ctx,request,active,onFailure=()=>{},guard) {
     // Native tools resolve relative names against their own cwd. An ambiguous
     // operand must not accidentally edit a namesake in the starting directory.
     const reading=shell||exec.name==='grep'||exec.name==='read'||(exec.name==='str_replace_editor' && a.command==='view')
-    if(!reading&&roots.length>1&&names.some(path=>!isAbsolute(path)&&peers.some(p=>
+    if(!reading&&(roots.length>1||!roots.includes(workspace))&&names.some(path=>!isAbsolute(path)&&peers.some(p=>
       basename(p.path).toLowerCase()===basename(path).toLowerCase())))throw Error('请使用文稿的绝对 file_path')
     if(guard&&!shell&&!['grep','read'].includes(exec.name)&&!(exec.name==='str_replace_editor'&&a.command==='view'))await guard(sid,files.keys())
     const matches=[]

@@ -1,4 +1,5 @@
 import test from 'node:test'
+import {hash} from 'node:crypto'
 import assert from 'node:assert/strict'
 import {mkdtempSync,mkdirSync,rmSync,realpathSync,symlinkSync} from 'node:fs'
 import {tmpdir} from 'node:os'
@@ -266,4 +267,172 @@ test('中断的跨目录另存重启后，查看目标按原记录打开副本�
   assert.equal(control.files.get(join(B,'x.txt')).text,'B')
   assert.equal(control.files.get(join(A,'副本.txt')).text,'目标稿')
   assert.equal(control.files.get(join(B,'副本.txt')).text,'另一份')
+})
+
+test('移除起始根后保留会话锚、隔离同名稿，重启只从日志恢复且明确另存一次',async t=>{
+  const {A,B,ctx,resources,rpc,tool,table,control,service}=setup(t)
+  const a=await rpc('openDocument',{root:A,path:'x.md'})
+  const documentId=a.documentId
+  const {revision}=await rpc('edit',{documentId,revision:a.revision,text:'未写回'})
+  resources.shift()
+  assert.deepEqual((await rpc('roots')).roots,[B])
+  assert.equal((await rpc('catalog')).root,B)
+  await assert.rejects(rpc('catalog',{root:A}))
+  await assert.rejects(rpc('openDocument',{root:A,path:'x.md'}))
+  await assert.rejects(rpc('newDraft',{root:A}))
+  await assert.rejects(rpc('save',{documentId,revision}))
+  await assert.rejects(tool('open',{path:'x.md'}))
+  await assert.rejects(rpc('openDocument',{path:'x.md'}))
+  await assert.rejects(rpc('newDraft',{}))
+  const b=await tool('open',{root:B,path:'x.md'})
+  assert.equal(b.file_path,join(B,'x.md'))
+  assert.equal(table.get(service.recordKey('s',b.document_id)).anchor,A)
+  assert.equal((await rpc('directory')).recoveries[0].root,A)
+  await service.dispose()
+  const next=new Manuscripts(ctx,table)
+  t.after(()=>next.dispose())
+  const request=(action,extra)=>next.request({sessionId:'s',owner:'new',documentId,action,revision,...extra})
+  const reads=control.stats.readBytes
+  const recovered=await request('snapshot')
+  assert.equal(recovered.state.workspaceId,A)
+  assert.equal(recovered.state.text,'未写回')
+  assert.equal(control.stats.readBytes,reads)
+  await assert.rejects(request('duplicate',{root:A}))
+  const copy=()=>request('duplicate',{root:B,id:'one'})
+  const [left,right]=await Promise.all([copy(),copy()])
+  assert.equal(left.copyId,right.copyId)
+  assert.equal(control.files.get(join(B,'x-副本.md')).text,'未写回')
+  assert.equal(table.get(next.recordKey('s',documentId)).draft,'未写回')
+  assert.equal(control.files.get(join(A,'x.md')).text,'A')
+  assert.equal(control.files.get(join(B,'x.md')).text,'B')
+  assert.equal(control.stats.writes.length,1)
+  resources.pop()
+  assert.deepEqual((await request('roots')).roots,[])
+  await assert.rejects(request('duplicate',{root:B}))
+})
+
+test('显式选择真实同名子文件可打开保存，工具和列表共用绑定，创建及另存不允许猜测',async t=>{
+  const {A,B,ctx,control,rpc,tool}=setup(t)
+  const path='B-extra/人物.md',file=join(A,path)
+  control.put(file,'内')
+  control.put(join(B,'人物.md'),'外')
+  const list=ctx.fs.listDir
+  ctx.fs.listDir=root=>root===A?[{type:'directory',name:'B-extra',target:join(A,'B-extra')}]:list(root)
+  assert.deepEqual((await rpc('catalog',{root:A})).paths,[path])
+  const a=await rpc('openDocument',{root:A,path})
+  assert.equal((await tool('open',{root:A,path})).document_id,a.documentId)
+  assert.equal(a.state.text,'内')
+  const documentId=a.documentId
+  const {revision}=await rpc('edit',{documentId,revision:a.revision,text:'新'})
+  await rpc('save',{documentId,revision})
+  assert.equal(control.files.get(file).text,'新')
+  assert.equal(control.files.get(join(B,'人物.md')).text,'外')
+  await assert.rejects(tool('open',{path}))
+  await assert.rejects(tool('open',{root:A,path:'B-extra/缺.md'}))
+  await assert.rejects(tool('create',{root:A,path:'B-extra/新.md'}))
+  await assert.rejects(rpc('newDraft',{root:A,folder:'B-extra',name:'新'}))
+  await assert.rejects(tool('copy',{document_id:documentId,root:A,path:'B-extra/副本.md'}))
+  assert.equal(control.stats.writes.length,1)
+})
+
+test('首次保存回执丢失后又收到输入，重启确认旧写入仍保留后续草稿',async t=>{
+  const {A,rpc,control,table,service,ctx}=setup(t)
+  const {documentId}=await rpc('newDraft',{root:A})
+  const record=service.recordKey('s',documentId)
+  table.set(record,{...table.get(record),operation:'initial',pending:'定稿.md',draft:'后续输入',intentHash:hash('sha256','首次')})
+  control.put(join(A,'定稿.md'),'首次')
+  const next=new Manuscripts(ctx,table)
+  t.after(()=>next.dispose())
+  const {state}=await next.request({sessionId:'s',action:'snapshot',documentId})
+  assert.equal(state.path,'定稿.md')
+  assert.equal(state.text,'后续输入')
+  assert.equal(state.dirty,true)
+  assert.equal(state.review,true)
+  assert.equal(control.stats.writes.length,0)
+})
+
+test('面板冲突时移除起始根，只剩 B 仍先确认来源和目标，取消无写入',async t=>{
+  const ws=setup(t),{A,B,control,rpc,resources}=ws
+  const path='第一章.txt'
+  for(const root of [A,B])control.put(join(root,path),root===A?'甲':'乙')
+  const {documentId}=await rpc('openDocument',{root:A,path})
+  const host=panel(t,ws),view=host.mount(host.add(documentId))
+  async function until(predicate){
+    for(let i=0;i<300;i++){
+      const found=view.render().find(predicate)
+      if(found)return found
+      await delay(6)
+    }
+    assert.fail(String(predicate)+' '+view.render().filter(n=>n.role==='alert').map(n=>n.text))
+  }
+  await until(n=>n.type==='textarea'&&n.value==='甲')
+  view.type('待转存')
+  control.put(join(A,path),'外改')
+  t.mock.timers.tick(650)
+  await until(n=>n.type==='button'&&n.text==='比较版本'&&!n.disabled)
+  const attempts=control.stats.writes.length
+  resources.shift()
+  view.click('另存副本')
+  const dialog=await until(n=>n.type==='dialog')
+  assert.match(dialog.text,/来源文稿.*第一章.txt.*A/)
+  assert.ok(dialog.text.includes(B))
+  view.click('取消')
+  assert.equal(view.body().value,'待转存')
+  assert.equal(control.stats.writes.length,attempts)
+  view.click('另存副本')
+  await until(n=>n.type==='dialog')
+  const confirm=view.render().filter(n=>n.type==='button'&&n.text==='另存副本').at(-1)
+  assert.ok(!confirm.disabled)
+  await confirm.onClick()
+  await until(()=>control.files.get(join(B,'第一章-副本.txt'))?.text==='待转存')
+  assert.equal(control.files.get(join(A,path)).text,'外改')
+  assert.equal(control.files.get(join(B,path)).text,'乙')
+  assert.equal(control.stats.writes.length,attempts+1)
+})
+
+test('覆盖已落盘但未收到回执，仅按原稿核对并清除待核对记录，不重写',async t=>{
+  const {A,ctx,service,table,rpc,control}=setup(t)
+  const a=await rpc('openDocument',{root:A,path:'x.md'})
+  const documentId=a.documentId
+  await rpc('edit',{documentId,revision:a.revision,text:'写入'})
+  await service.persist(await service.load('s',documentId),'x.md')
+  control.put(join(A,'x.md'),'写入')
+  const next=new Manuscripts(ctx,table)
+  t.after(()=>next.dispose())
+  const {state}=await next.request({sessionId:'s',action:'snapshot',documentId})
+  assert.equal(state.dirty,false)
+  assert.equal(state.pendingPath,undefined)
+  assert.equal(table.get(next.recordKey('s',documentId)).pending,undefined)
+  assert.equal(control.stats.writes.length,0)
+})
+
+test('注册表存在但会话、环境或资源暂不可查时不回退起始根，缺省注册表才兼容单根',async t=>{
+  const {A,B,ctx,resources,control,rpc}=setup(t)
+  const {documentId,revision}=await rpc('openDocument',{root:A,path:'x.md'})
+  const edit=await rpc('edit',{documentId,revision,text:'保留'})
+  resources.shift()
+  assert.deepEqual((await rpc('roots')).roots,[B])
+  const registry=ctx.get('workspaceRegistry')
+  const resolve=registry.resolveBySession
+  const env=registry.environments.get('env')
+  for(const missing of [
+    ()=>{registry.resolveBySession=()=>undefined},
+    ()=>{registry.resolveBySession=resolve;registry.environments.delete('env')},
+    ()=>registry.environments.set('env',{}),
+    ()=>{registry.resolveBySession=()=>{throw Error('offline')}}
+  ]){
+    missing()
+    assert.deepEqual((await rpc('roots')).roots,[])
+    await assert.rejects(rpc('catalog',{root:A}))
+    await assert.rejects(rpc('save',{documentId,revision:edit.revision}))
+    assert.equal((await rpc('snapshot',{documentId})).state.text,'保留')
+  }
+  assert.equal(control.stats.writes.length,0)
+  registry.resolveBySession=resolve
+  registry.environments.set('env',env)
+  assert.deepEqual((await rpc('roots')).roots,[B])
+  const get=ctx.get
+  ctx.get=name=>name==='workspaceRegistry'?undefined:get(name)
+  assert.deepEqual((await rpc('roots')).roots,[A])
+  assert.equal((await rpc('catalog')).root,A)
 })
