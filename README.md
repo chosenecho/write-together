@@ -24,6 +24,8 @@
 
 正式版参考 · [复制安装源地址](https://chosenecho.github.io/try-together-index/) · [让 AI 用命令行安装](https://github.com/ChosenEcho/try-together/blob/main/document/install-ai.md)
 
+`https://chosenecho.github.io/try-together-index/index.json`
+
 一起写作 `0.7.0`（`dsh-writing-together`）可独立使用，仅支持 DeepSeek Harness `0.4.0-rc.1` 的 Web 客户端。
 
 从源码安装时，请在本版本源码目录执行以下命令。
