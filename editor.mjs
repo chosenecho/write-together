@@ -174,8 +174,7 @@ export function createEditor(sessionId, env=globalThis) {
   function set(change) {
     if('text' in change)change.quoteError=null
     if(Object.hasOwn(change,'mark'))clearTimeout(flashTimer)
-    // A verified recovery frame explicitly clears the previous save error. Local edits do not.
-    if(change.status==='未保存' && state.saveError && change.saveError!==null)change={...change,status:state.saveError,error:true}
+    if(change.status==='未保存' && state.saveError)change={...change,status:state.saveError,error:true}
     if(Object.hasOwn(change,'status')&&!Object.hasOwn(change,'error'))change.error=false
     state={...state,...change}
     if(!state.dirty)mirroredDraft=false
@@ -754,7 +753,7 @@ export function createEditor(sessionId, env=globalThis) {
     }
   }:{}
   return {...archive,pause:()=>clearTimeout(timer),resumeSave:()=>{clearTimeout(timer);timer=setTimeout(save,600)},receive,reveal:()=>!!view?.visible() && view.reveal(state),visible:()=>!!view?.visible(),restore,refresh,recoverStash,discardStash,flushStash,close,call,run,quote,open,save,
-    manual,select,set,bind,epoch:()=>epoch,pendingSave:()=>saving,
+    manual,select,set,bind,epoch:()=>epoch,
     history:action=>run({action}),
     snapshot:()=>state,subscribe:fn=>{listeners.add(fn);return ()=>listeners.delete(fn)}}
 }

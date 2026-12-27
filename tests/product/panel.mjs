@@ -117,7 +117,6 @@ export function panel(t,ws){
         try{result=await ws.service.request(data)}
         catch(e){result={error:e.message,code:e.code}}
         await host.beforeReply?.(data,result)
-        if(host.dropReply?.(data))return {ok:false}
         return {ok:true,value:JSON.stringify(result)}
       },
       watch:(body,signal)=>ws.service.watch(JSON.parse(body),signal)
@@ -129,7 +128,7 @@ export function panel(t,ws){
       }}
     }
   }
-  const ctx={locale,remote:transport,inject:(_,fn)=>fn(ctx),effect:fn=>fn(),on(){},
+  const ctx={locale,remote:transport,inject:(deps,fn)=>{assert.deepEqual(deps,['remote:writingTogether']);return fn(ctx)},effect:fn=>fn(),on(){},
     slots:{inject:(_,fn)=>fn(),register:({name},fn)=>slots.set(name,fn)},
     sidebarRightTabs:{register(){}},sidebarRight:{
       registerCloseHandler(){},tabsIn:()=>tabs,active:()=>active,isExpanded:()=>true,
@@ -139,11 +138,11 @@ export function panel(t,ws){
   const rendererHost=renderer()
   const {react}=rendererHost
   t.after(rendererHost.dispose)
-  function Modal({children,footer,title,onClose}){return react.createElement('dialog',{title,onClose},children,footer)}
+  function Modal({children,footer,title}){return react.createElement('dialog',{title},children,footer)}
   function Menu({anchor,open,items,onSelect}){
     return [anchor,open&&items.map(({id,label})=>react.createElement('button',{role:'menuitem',onClick:()=>onSelect(id)},label))]
   }
-  const host={storage,calls,quotes,clipboard,tabs,get active(){return active},
+  const host={calls,quotes,clipboard,tabs,get active(){return active},
     activate(tab){ctx.sidebarRight.focus(tab.id)},
     language(lang){
       assert.ok(listeners.size)

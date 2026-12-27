@@ -4,7 +4,7 @@ import {existsSync,statSync,writeFileSync} from 'node:fs'
 import {fileURLToPath} from 'node:url'
 import {replica} from './replica.mjs'
 import {Manuscripts} from './service.mjs'
-import {fixture} from './tests/helpers/workspace.mjs'
+import {fixture,localScope} from './tests/helpers/workspace.mjs'
 
 const tick=()=>new Promise(resolve=>setImmediate(resolve))
 function windowStub(){
@@ -154,7 +154,7 @@ test('在途保存只确认对应稿，保存完成前再次输入仍显示未�
 test('空闲释放 200 个会话，保留订阅、组词、在途操作和未保存稿，重载核对磁盘',async t=>{
   t.mock.timers.enable({apis:['setTimeout']})
   const {ctx}=fixture()
-  ctx.workspaceFiles.scopeOf=id=>({sessionId:id,roots:[{host:{kind:'local'},rootDir:'/work'}]})
+  ctx.workspaceFiles.scopeOf=id=>localScope(id)
   const table=new Map()
   table.put=table.set
   const service=new Manuscripts(ctx,table)
@@ -289,36 +289,4 @@ test('历史写入失败保留内存并重试，缓存损坏仍可打开原稿',
   assert.equal(m.snapshot().text,'已保存')
   assert.equal(m.snapshot().canUndo,false)
   assert.equal(existsSync(file),false)
-})
-
-test('首帧订阅先到，初始磁盘核对完成前不把旧版本交给用户编辑',async t=>{
-  const {service,left,control,received}=await pair()
-  t.after(()=>service.dispose())
-  const request=service.request.bind(service)
-  const gate=Promise.withResolvers()
-  service.request=async a=>{
-    if(a.action==='snapshot')await gate.promise
-    return request(a)
-  }
-  const ready=left.restore(),stop=left.watch()
-  t.after(stop)
-  await tick()
-  assert.equal(received[0].state.text,'原文')
-  assert.ok(!left.snapshot().path)
-  control.put('/work/a.md','新版本')
-  gate.resolve()
-  await ready
-  assert.equal(left.snapshot().text,'新版本')
-  left.manual('首次输入')
-  assert.equal(await left.save(),true)
-  assert.equal(control.files.get('/work/a.md').text,'首次输入')
-})
-
-test('只读目录和磁盘查询中断与可能落盘的操作分别提示，未知操作保守处理',async()=>{
-  const api={writingTogether:{request:async()=>({ok:false})}}
-  const m=replica('s',Promise.resolve(api),windowStub())
-  await assert.rejects(m.rpc('roots'),/目录/)
-  await assert.rejects(m.rpc('disk'),/无法读取文件/)
-  for(const action of ['resolve','hide','save','duplicate','rescue','futureAction'])
-    await assert.rejects(m.rpc(action),/保存结果待核对/)
 })

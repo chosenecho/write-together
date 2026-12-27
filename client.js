@@ -16,8 +16,6 @@ export function createClient(require, makeEditor=createEditor, window=globalThis
   const useLanguage=()=>{if(locale)useSyncExternalStore(fn=>locale.subscribe(fn),lang)}
   function message(value){
     if(!value)return ''
-    if(/工作区已切换|目录不可用|工作区目录已移除|\(scope\)/.test(value))return t('locationLost')
-    if(value.includes('只读工作区'))return t('readOnly')
     const key=statusKeys.get(value)
     if(key)return t(key)
     if(value==='已恢复草稿，尚未保存')return t('restoredDirty')
@@ -217,47 +215,7 @@ export function createClient(require, makeEditor=createEditor, window=globalThis
       })))
   }
 
-  // Keep the distinguishing part visible even when the full path is clipped.
-  function folderLabel(roots, value) {
-    const names = pathParts(value)
-    for (let i = 1; i <= names.length; i++) {
-      const tail = names.slice(-i).join('/')
-      if (!roots.some(dir => dir !== value && pathParts(dir).slice(-i).join('/') === tail))
-        return tail
-    }
-    return value
-  }
-  const pathParts=value=>value?.split(/[\\/]/).filter(Boolean)??[]
-  function locationOf(s,roots=[]){
-    const parts=pathParts(s.path)
-    const name=parts.pop()
-    const root=s.workspaceId
-    const folder=root?folderLabel(roots,root):''
-    return {name,folder:[folder,...parts].filter(Boolean).join(' / '),
-      full:s.fresh?root:s.filePath||[root,s.path].filter(Boolean).join('/').replaceAll('\\','/')}
-  }
-  // Display labels are never used to address a document.
-  function FileIdentity({state,roots,label}){
-    const {name,folder,full}=locationOf(state,roots)
-    return h('div',{'data-writing-file':'',style:{display:'grid',gap:4,minWidth:0,overflowWrap:'anywhere',lineHeight:1.5}},
-      label&&h('small',{style:{fontSize:12,color:'var(--dsw-alias-label-secondary)'}},label),
-      h('div',{style:{display:'flex',gap:10,alignItems:'center',padding:'10px 12px',borderRadius:10,
-        background:'var(--dsw-alias-bg-layer-2, color-mix(in srgb,currentColor 5%,transparent))',border:'1px solid var(--dsw-alias-border-l2)'}},
-        h('svg',{width:20,height:22,viewBox:'0 0 20 22','aria-hidden':true,fill:'none',stroke:'currentColor',strokeWidth:1.45,
-          strokeLinejoin:'round',strokeLinecap:'round',style:{flexShrink:0,color:'var(--dsw-alias-label-secondary)'}},
-          h('path',{d:'M12 2H4a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V7zM12 2v5h5M7 11h6M7 15h4'})),
-        h('div',{style:{minWidth:0}},h('strong',{style:{fontSize:15}},name),
-          folder&&h('details',{style:{fontSize:13,color:'var(--dsw-alias-label-secondary)'}},
-            h('summary',{title:full,'aria-label':t('pathDetails')+' · '+folder,style:{cursor:'pointer'}},folder),
-            h('div',{style:{userSelect:'text',marginTop:4}},full)))))
-  }
-  function changedFile(initial,state){
-    return state.workspaceId!==initial.workspaceId||state.filePath!==initial.filePath||
-      state.path!==initial.path||state.text!==initial.text||state.version!==initial.version||
-      state.recoveryConflict!==initial.recoveryConflict||state.nativeConflict!==initial.nativeConflict||state.review!==initial.review
-  }
   function Recovery({page,m,s}){
-    const {folder,name,full}=locationOf(s,page.roots)
     const candidate=!s.nativeConflict&&!s.review?s.recoveryConflict:null
     const locked=page.busy||s.busy||s.composing||s.saving
     const button=(label,fn,main=false)=>h(Button,{type:'button',disabled:locked,onClick:fn,...(main?primary:{})},label)
@@ -265,7 +223,7 @@ export function createClient(require, makeEditor=createEditor, window=globalThis
     return h('div',{className:'kw-recovery kw-warning','aria-label':t('recovery'),role:'region'},
       h('div',{style:{width:'100%',overflowWrap:'anywhere'},role:'status'},
         h('strong',null,s.nativeConflict?t('conflict'):candidate?t('found'):t('restored')),
-        h('div',{title:full},h('b',null,[folder,name].filter(Boolean).join(' / ')),' · ',s.nativeConflict?t('below'):candidate?t('unchanged'):t('replaceNotice'))),
+        h('div',null,s.path,' · ',s.nativeConflict?t('below'):candidate?t('unchanged'):t('replaceNotice'))),
       candidate&&h('select',{'aria-label':t('chooseDraft'),style:{width:'100%',color:'inherit',background:'var(--dsw-alias-bg-layer-1)'},value:candidate.key,
         onChange:e=>m.set({recoveryConflict:s.drafts.find(d=>d.key===e.target.value)})},
         s.drafts.map((d,i)=>h('option',{key:d.key,value:d.key},(i+1)+' · '+new Date(d.updatedAt).toLocaleString(lang())+' · '+(d.text.slice(0,32)||t('blank'))))),
@@ -278,16 +236,17 @@ export function createClient(require, makeEditor=createEditor, window=globalThis
     const state=useSyncExternalStore(m.subscribe,m.snapshot)
     const [initial]=useState(()=>state)
     const candidate=!initial.nativeConflict&&!initial.review?initial.recoveryConflict:null
-    const [disk,setDisk]=useState(null),[changed,warn]=useState(false),[readIssue,issue]=useState('')
+    const [disk,setDisk]=useState(null),[changed,warn]=useState(false)
     const compare=kind==='compare',discard=kind==='discard'
     const cancel=()=>{if(!page.busy)page.options(null)}
     const load=()=>m.rpc('disk',{path:initial.path})
     useEffect(()=>{
       let live=true
-      load().then(value=>{if(live)setDisk(value)},e=>{if(live){issue(message(e.message)===t('locationLost')?'locationLost':'readError');setDisk(false)}})
+      load().then(value=>{if(live)setDisk(value)},()=>{if(live)setDisk(false)})
       return ()=>{live=false}
     },[])
-    const stale=changedFile(initial,state)
+    const stale=state.path!==initial.path||state.text!==initial.text||state.version!==initial.version||
+      state.recoveryConflict!==initial.recoveryConflict||state.nativeConflict!==initial.nativeConflict||state.review!==initial.review
     const local=candidate?.text??initial.text
     const external=disk?disk.text.replace(/^\uFEFF/,'').replace(/\r\n?/g,'\n'):''
     const column=(label,text,other)=>{
@@ -302,27 +261,19 @@ export function createClient(require, makeEditor=createEditor, window=globalThis
           end>0&&'\n',end>0&&lines.slice(-end).join('\n')))
     }
     const run=action=>page.act(action,{diskVersion:disk?.version,initial,candidate,onChanged:value=>{setDisk(value);warn(true)}})
-    const blocked=page.busy||stale||changed||(!candidate&&!disk)
+    const blocked=page.busy||stale||!disk
     const footer=h('div',{style:{...row,justifyContent:'flex-end'}},
-      !initial.fresh&&h(Button,{disabled:blocked&&!(readIssue==='locationLost'&&!page.busy&&!stale&&!changed),onClick:()=>run(candidate?'rescue':'copy')},compare?t('copyMine'):t('copy')),
+      !initial.fresh&&h(Button,{disabled:page.busy||stale||compare&&!disk,onClick:()=>run(candidate?'rescue':'copy')},compare?t('copyMine'):t('copy')),
       h(Button,{'data-modal-autofocus':'',disabled:page.busy,onClick:cancel},compare?t('returnEditor'):t('cancel')),
-      !compare&&h(Button,{disabled:blocked,style:{color:'var(--dsw-alias-state-error-primary)'},onClick:()=>run(discard?'discard':'overwrite')},discard?t('discard'):t('overwrite')))
+      !compare&&h(Button,{disabled:(!candidate&&blocked)||page.busy||stale,style:{color:'var(--dsw-alias-state-error-primary)'},onClick:()=>run(discard?'discard':'overwrite')},discard?t('discard'):t('overwrite')))
     return h(Modal,{open:true,className:compare?'kw-wide':'',title:compare?t('compare'):discard?t('discardTitle'):t('overwriteTitle'),closeLabel:t('close'),footer,onClose:cancel},
-      h('div',{style:{overflowWrap:'anywhere'}},h(FileIdentity,{state:initial,roots:page.roots}),
+      h('div',{style:{overflowWrap:'anywhere'}},h('b',null,initial.path),
         candidate&&h('p',null,new Date(candidate.updatedAt).toLocaleString(lang()),' · ',local.slice(0,60)),
         compare?disk&&h('div',{style:{...row,alignItems:'flex-start',marginTop:16}},column(t('mine'),local,external),column(t('file'),external,local)):
           h('p',null,discard?(initial.fresh?t('removeNotice'):t('discardNotice')):t('overwriteNotice')),
-        disk===null&&h('p',{role:'status'},t('checkingFile')),
-        disk===false&&h('p',{role:'alert'},t(readIssue||'readError')),
+        disk===false&&h('p',{role:'alert'},t('readError')),
         (changed||stale)&&h('p',{role:'alert'},t('changed')),
         page.error&&h('p',{role:'alert'},message(page.error))))
-  }
-  function saveLabel(s){
-    if(s.nativeConflict)return t('paused')
-    if(s.error)return message(s.status)
-    if(s.saving&&s.status==='保存中…')return t('saving')
-    if(s.dirty&&(s.review&&!s.fresh||s.status==='已保存'||s.status==='已同步'))return t('dirty')
-    return message(s.status)
   }
   function Body({sessionId,inputActions,m=editor(sessionId),page}) {
     const s=useSyncExternalStore(m.subscribe,m.snapshot)
@@ -428,8 +379,6 @@ export function createClient(require, makeEditor=createEditor, window=globalThis
     useEffect(()=>{void m.restore();return ()=>{if(m.snapshot().dirty&&!m.snapshot().review)void m.save()}},[m])
     const paper={width:'100%',boxSizing:'border-box',border:0,padding:'8px 4px',margin:0,fontFamily:'inherit',
       fontSize:16,lineHeight:'30px',letterSpacing:'normal',whiteSpace:'pre-wrap',overflowWrap:'anywhere',tabSize:4}
-    const location=page&&s.path?locationOf(s,page.roots):null
-    const savingState=s.nativeConflict||s.error?'error':s.saving?'pending':s.dirty?'dirty':'idle'
     const r=s.mark
     const edge=s.selected && (area.current?.selectionDirection==='backward'?s.selected.start:s.selected.end-1)
     return h('section',{className:'kw-pane','aria-label':t('pane')},
@@ -448,13 +397,8 @@ export function createClient(require, makeEditor=createEditor, window=globalThis
 
 .kw-pane{display:flex;flex-direction:column;height:100%;padding:10px 16px;gap:8px;box-sizing:border-box;overflow:auto;color:var(--dsw-alias-label-primary);background:var(--dsw-alias-bg-base)}
 .kw-pane{container:writing / inline-size}
-.kw-location{display:none;font-size:12px;line-height:1.5;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--dsw-alias-label-secondary)}
+.kw-location{display:none;overflow-wrap:anywhere;color:var(--dsw-alias-label-secondary)}
 @container writing (max-width:480px){.kw-location{display:block}}
-.kw-save-state{display:inline-flex;align-items:center;gap:7px;min-width:0;flex:1}
-.kw-save-state::before{content:'';width:7px;height:7px;border-radius:50%;flex:none;background:var(--dsw-alias-label-tertiary,currentColor)}
-.kw-save-state[data-state=dirty]::before{background:var(--dsw-alias-state-warning-primary,#b67612)}
-.kw-save-state[data-state=pending]::before{background:var(--dsw-alias-accent-primary,#3264db)}
-.kw-save-state[data-state=error]::before{background:var(--dsw-alias-state-error-primary,#bd3939)}
 .kw-pane footer,.kw-pane [role=toolbar]{flex-shrink:0}
 .kw-pane footer{overflow-wrap:anywhere}
 .kw-pane [role=dialog],.kw-pane [role=menu]{max-width:100%;box-sizing:border-box}
@@ -487,12 +431,11 @@ export function createClient(require, makeEditor=createEditor, window=globalThis
 .kw-recovery button{border:1px solid var(--dsw-alias-border-l2);padding:4px 9px}
 `),
       s.path&&h(Toolbar,{m,s,page}),
-      location&&!s.nativeConflict&&!s.review&&!s.recoveryConflict&&h('small',{className:'kw-location',title:location.full},[location.folder,location.name].filter(Boolean).join(' / ')),
-      page?.error&&!page.modal&&(!s.error||message(page.error)!==saveLabel(s))&&h('div',{role:'alert'},message(page.error)),
-      page&&s.fresh&&s.dirty&&!s.pendingPath&&s.error&&h(Button,{disabled:page.busy,onClick:()=>page.act('rescueCurrent')},t('copyCurrent')),
-      page&&s.pendingPath&&(s.fresh||s.pendingRoot||s.path!==s.pendingPath)&&h('div',{role:'alert',className:'kw-recovery'},
-        h('span',null,t('checkFiles',{files:[...new Set([s.path,s.pendingRoot?s.pendingRoot+'/'+s.pendingPath:s.pendingPath])].join(' · ')})),
-        h(Button,{disabled:page.busy,onClick:()=>page.choose(s.pendingPath,undefined,s.pendingRoot??s.workspaceId)},t('viewTarget')),
+      page&&s.path&&h('small',{className:'kw-location',title:s.path},s.path),
+      page?.error&&!page.modal&&!s.error&&h('div',{role:'alert'},message(page.error)),
+      page&&s.pendingPath&&(s.fresh||s.path!==s.pendingPath)&&h('div',{role:'alert',className:'kw-recovery'},
+        h('span',null,t('checkFiles',{files:[...new Set([s.path,s.pendingPath])].join(' · ')})),
+        h(Button,{disabled:page.busy,onClick:()=>page.choose(s.pendingPath)},t('viewTarget')),
         h(Button,{disabled:page.busy,onClick:()=>page.act('acknowledge',{destination:s.pendingPath})},t('keep'))),
       page?s.path&&(s.recoveryConflict||s.nativeConflict||s.review&&!s.fresh&&s.dirty)&&h(Recovery,{page,m,s}):s.path&&(s.recoveryConflict||s.nativeConflict)&&h('div',{
         className:'kw-recovery','aria-label':t('recovery'),role:s.nativeConflict?'alert':'region'},
@@ -557,7 +500,7 @@ export function createClient(require, makeEditor=createEditor, window=globalThis
             h(Button,{type:'button',disabled:s.busy||!initialPath.trim(),onClick:()=>page?page.choose(initialPath.trim()):void m.open('read',initialPath.trim())},t('open')),
             h(Button,{type:'button',...primary,disabled:s.busy||!initialPath.trim(),onClick:()=>void m.open('create',initialPath.trim())},t('create')))),
       h('footer',{style:{...row,fontSize:12,color:'var(--dsw-alias-label-secondary,inherit)',justifyContent:'space-between'}},
-        h('span',{className:page&&s.path?'kw-save-state':undefined,'data-state':savingState,'aria-label':page&&s.path?t('storageLabel'):undefined,id:s.path?'kw-error-'+sessionId:undefined,role:s.error&&s.path?'alert':'status',style:s.error?{color:'var(--dsw-alias-state-error-primary)'}:undefined},!s.path&&s.error?'':page?saveLabel(s):message(s.status),s.quoteError?' · '+message(s.quoteError):'',s.historyNotice&&!s.error?' · '+message(s.historyNotice):'',s.stashUnavailable?' · '+t('stashError'):'',s.historyAction&&!s.error?' · '+t(s.historyAction==='undo'?'undone':'redone'):''),
+        h('span',{id:s.path?'kw-error-'+sessionId:undefined,role:s.error&&s.path?'alert':'status',style:s.error?{color:'var(--dsw-alias-state-error-primary)'}:undefined},!s.path&&s.error?'':page&&s.nativeConflict?t('paused'):page&&s.review&&!s.fresh&&s.dirty?t('dirty'):message(s.status),s.quoteError?' · '+message(s.quoteError):'',s.historyNotice&&!s.error?' · '+message(s.historyNotice):'',s.stashUnavailable?' · '+t('stashError'):'',s.historyAction&&!s.error?' · '+t(s.historyAction==='undo'?'undone':'redone'):''),
         page&&s.fresh&&untitled(s.path)&&!s.pendingPath&&h('button',{type:'button',disabled:s.busy||s.composing,onClick:page.save,style:{color:'var(--dsw-alias-accent-primary,inherit)',textDecoration:'underline'}},t('nameSave')),
         s.path&&h('span',null,countText(s.text))))
   }
@@ -652,15 +595,12 @@ export function createClient(require, makeEditor=createEditor, window=globalThis
         m.rpc('directory').then(r=>{if(live)setInfo(r.documents.find(d=>d.id===id))}).catch(()=>{})
         return ()=>{live=false}
       },[sid,id,state.path])
-      const data=state.path?state:info??state
-      const {dirty,error}=data
-      const full=entry=>entry?.path&&[entry.workspaceId||entry.root,entry.path].filter(Boolean).join('/').replaceAll('\\','/')
-      const path=full(data)
+      const {path,dirty,error}=state.path?state:info??state
       const title=useRef(null)
       const parts=path?.split(/[\\/]/)??[]
       const siblings=tabs(sid).filter(other=>other.id!==tab.id).map(other=>{
         const key=bindings.get(label(sid,other))
-        return key&&full(editors.get(bookKey(sid,key==='legacy'?undefined:key))?.snapshot())
+        return key&&editors.get(bookKey(sid,key==='legacy'?undefined:key))?.snapshot().path?.replaceAll('\\','/')
       }).filter(Boolean)
       let n=1
       while(n<parts.length&&siblings.some(name=>name.split('/').slice(-n).join('/')===parts.slice(-n).join('/')))n++
@@ -678,35 +618,7 @@ export function createClient(require, makeEditor=createEditor, window=globalThis
       return h('span',{ref:title,'data-content':tab.contentId,'data-writing-title':id,'aria-label':id&&path?[path,error?t('failed'):dirty?t('dirty'):''].join(' '):t('writing'),title:id?path:t('writing')},id&&path?
         (error?'⚠ ':dirty?'● ':'')+(short.length>38?short.slice(0,12)+'…'+short.slice(-25):short):t('writing'))
     }
-    function RootChoice({roots,value,choose,disabled,label=t('workspaceFolder')}){
-      if(!(roots?.length>1))return null
-      return h('label',{style:{display:'grid',gap:5,minWidth:0}},label,
-        h('select',{value,disabled,title:value,onChange:e=>choose(e.target.value),
-          style:{width:'100%',minWidth:0,padding:'7px 10px',color:'inherit',font:'inherit',borderRadius:8,
-            border:'1px solid var(--dsw-alias-border-l2,#8886)',background:'var(--dsw-alias-bg-layer-1,Canvas)'}},
-          roots.map(root=>h('option',{key:root,value:root,title:root},folderLabel(roots,root)))))
-    }
-    function Destination({page,choice,m}){
-      const [selected,choose]=useState()
-      const root=selected??choice.root
-      const source=choice.kind==='create'?null:choice.source
-      const state=useSyncExternalStore(m.subscribe,m.snapshot)
-      const stale=source&&changedFile(source,state)
-      const label=t(source?'copy':'create')
-      return h(Modal,{open:true,title:label,closeLabel:t('close'),onClose:()=>{if(!page.busy)page.options(null)},
-        footer:h('div',{style:row},h(Button,{'data-modal-autofocus':'',disabled:page.busy,onClick:()=>page.options(null)},t('cancel')),
-          choice.issue?h(Button,{disabled:page.busy||!!stale,onClick:()=>page.act(choice.kind,{...choice.opts,source,reloadRoots:true})},t('reloadRoots')):
-          h(Button,{...primary,disabled:page.busy||!!stale||!root,onClick:()=>page.act(choice.kind,{...choice.opts,root,source})},label))},
-        h('div',{style:{display:'grid',gap:14,minWidth:0}},
-          source&&h(FileIdentity,{state:source,roots:choice.roots,label:t('sourceDraft')}),
-          h(RootChoice,{roots:choice.roots,value:root,choose,disabled:page.busy,label:t('targetFolder')}),
-          root&&h('div',{style:{fontSize:12,marginTop:-8,overflowWrap:'anywhere',color:'var(--dsw-alias-label-secondary)'}},choice.roots.length===1&&t('targetFolder')+' · ',root),
-          choice.issue?h('div',{role:'alert'},t(choice.issue)):source&&h('div',{style:{fontSize:13}},t('copyPlan')),
-          stale&&h('div',{role:'alert'},t('reviewSource'))),
-        page.error&&h('div',{role:'alert'},message(page.error)))
-    }
     function Picker({page,m}){
-      const [directory,choose]=useState(()=>m.snapshot().workspaceId||undefined)
       const [query,search]=useState(''),[catalog,set]=useState(null),[version,reload]=useState(0)
       const [cursor,move]=useState(0),[limit,more]=useState(80)
       const searchBox=useRef(null),selectedPath=useRef(null)
@@ -715,13 +627,12 @@ export function createClient(require, makeEditor=createEditor, window=globalThis
       const origin=useSyncExternalStore(m.subscribe,m.snapshot)
       useEffect(()=>{
         let live=true
-        Promise.all([m.rpc('catalog',{root:directory,prefer:true}),m.rpc('directory')]).then(([data,{documents,recoveries}])=>{
-          if(live)set({...data,documents,recoveries})
+        Promise.all([m.rpc('catalog'),m.rpc('directory')]).then(([data,{documents}])=>{
+          if(live)set({...data,documents})
         },()=>{if(live)set(false)})
         return ()=>{live=false}
-      },[version,directory])
-      const docs=(catalog?.documents??[]).filter(d=>!d.root||d.root===catalog.root)
-      const currentFile=locationOf(origin,catalog?.roots)
+      },[version])
+      const docs=catalog?.documents??[]
       const paths=catalog?.paths??[]
       const items=paths.map(path=>({path,id:docs.find(d=>!d.fresh&&d.path===path)?.id}))
       items.push(...docs.filter(d=>d.fresh&&d.dirty||d.pending&&!paths.includes(d.path)).map(d=>({...d,recovery:true})))
@@ -739,16 +650,16 @@ export function createClient(require, makeEditor=createEditor, window=globalThis
       useLayoutEffect(()=>{
         searchBox.current?.parentNode?.querySelector('[data-current=true]')?.scrollIntoView({block:'nearest'})
       },[index,catalog,query])
-      const refresh=()=>{if(catalog===false)choose(undefined);selectedPath.current=shown[index]?.path;reload(version+1);searchBox.current.focus();page.clearError();setFailed('')}
+      const refresh=()=>{selectedPath.current=shown[index]?.path;reload(version+1);searchBox.current.focus();page.clearError();setFailed('')}
       const select=d=>{
         if(!d||page.busy)return
         move(shown.indexOf(d));setFailed(d.path);searchBox.current.focus()
-        page.choose(d.path,d.recovery?d.id:undefined,catalog.root)
+        page.choose(d.path,d.recovery?d.id:undefined)
       }
       const button=(name,fn,extra={})=>h(Button,{type:'button',onClick:fn,...extra},name)
       const filter=q=>{page.clearError();setFailed('');search(q);move(0);more(80);searchBox.current.focus()}
       return h('section',{className:'kw-pane kw-library','aria-label':t('picker'),onKeyDown:e=>{
-        if(e.nativeEvent.isComposing||e.target?.tagName==='SELECT')return
+        if(e.nativeEvent.isComposing)return
         if(e.key==='Escape'){e.stopPropagation();if(query)filter('');else if(page.id)page.back()}
       }},
         h('style',null,`
@@ -766,13 +677,8 @@ export function createClient(require, makeEditor=createEditor, window=globalThis
           .kw-library small{display:block;color:var(--dsw-alias-label-secondary);font-size:12px;margin-top:4px;max-width:100%;overflow-wrap:anywhere;white-space:normal}
           .kw-library button span{overflow-wrap:anywhere;white-space:normal}
         `),
-        h('div',{style:row},page.id&&button(t('back',{name:[currentFile.folder,currentFile.name].filter(Boolean).join(' / ')}),page.back,{title:currentFile.full,style:{minWidth:0,overflowWrap:'anywhere'}}),
-          h('div',{style:{marginLeft:'auto'}},button(t('create'),()=>page.act('create',{root:catalog.root}),{...primary,disabled:page.busy||!catalog?.root}))),
-        h(RootChoice,{roots:catalog?.roots,value:catalog?.root,disabled:page.busy,choose:root=>{
-          set(null);choose(root);filter('');page.clearError()
-        }}),
-        catalog?.recoveries?.map(d=>h(Button,{key:d.id,disabled:page.busy,onClick:()=>page.choose(d.path,d.id,d.root)},
-          t('drafts')+' · '+d.root+' / '+d.path)),
+        h('div',{style:row},page.id&&button(t('back',{name:origin.path}),page.back),
+          h('div',{style:{marginLeft:'auto'}},button(t('create'),()=>page.act('create'),{...primary,disabled:page.busy||catalog===false}))),
         page.id&&origin.error&&h('small',{role:'alert'},message(origin.status)),
         h('div',{style:{...row,justifyContent:'space-between'}},h('h2',null,t('library')),button(t('refresh'),refresh)),
         h('input',{ref:searchBox,'aria-controls':listId,'aria-activedescendant':index>=0?listId+'-'+index:undefined,'aria-label':t('search'),placeholder:t('filter'),value:query,autoFocus:true,onChange:e=>filter(e.target.value),
@@ -824,8 +730,6 @@ export function createClient(require, makeEditor=createEditor, window=globalThis
         h(Button,{...primary,disabled,onClick:submit},saving?t('save'):t('rename')))
       return h(Modal,{open:true,title:saving?t('nameTitle'):t('rename'),closeLabel:t('close'),onClose:cancel,footer,onKeyDownCapture:e=>{if(e.nativeEvent.isComposing)e.stopPropagation()}},
         h('div',{style:{display:'grid',gap:10,minWidth:0,fontSize:14}},
-          s.workspaceId&&h('div',{style:{fontSize:13,overflowWrap:'anywhere',color:'var(--dsw-alias-label-secondary)'}},
-            h('strong',null,t('targetFolder')),h('div',null,[s.workspaceId,...pathParts(s.path).slice(0,-1)].join(' / '))),
           h('label',{style:{display:'grid',gap:7}},t('name'),
             h(Input,{ref:field,'aria-invalid':!!(invalid||page.error),'aria-describedby':'kw-invalid-'+page.uid,'aria-label':t('name'),placeholder:t('example'),value:name,onChange:e=>update(e.target.value),
               onKeyDown:e=>{if(e.key==='Enter'&&!e.nativeEvent.isComposing){e.preventDefault();submit()}}})),
@@ -901,46 +805,12 @@ export function createClient(require, makeEditor=createEditor, window=globalThis
         lock(true);fail('')
         try{
           let target
-          let before=m.snapshot()
-          if(kind==='copy'&&before.saving&&!opts.source&&!opts.initial){
-            // Pin the version from the in-flight save without starting another one.
-            const saved=await m.pendingSave()
-            if(!current())return
-            const latest=m.snapshot()
-            if(!saved)throw Error(latest.saveError||latest.status)
-            if(latest.dirty||changedFile({...before,version:latest.version},latest))throw Error('版本已变化，请重新核对。')
-            before=latest
-          }
-          if(['copy','create','rescue','rescueCurrent'].includes(kind)&&opts.root===undefined){
-            // A directory lookup has no write receipt. Keep the original source
-            // across explicit reloads, even if only one folder remains.
-            const source=opts.source??before
-            const result=await m.rpc('roots').catch(()=>null)
-            if(!current())return
-            const roots=result?.roots
-            const valid=Array.isArray(roots)&&roots.every(root=>typeof root==='string'&&root.length)
-            if(!valid||!roots.length){
-              options({kind,opts,source,roots:[],issue:valid?'noRoots':'rootsError'})
-              return
-            }
-            const detached=source.workspaceId&&!roots.includes(source.workspaceId)
-            if(opts.reloadRoots||detached||roots.length>1&&['copy','create'].includes(kind)){
-              options({kind,opts:detached?{...opts,diskVersion:undefined}:opts,roots,source,root:roots.includes(source.workspaceId)?source.workspaceId:roots[0]})
-              return
-            }
-            if(kind!=='create'&&changedFile(source,m.snapshot()))throw Error('版本已变化，请重新核对。')
-            opts={...opts,root:source.workspaceId??roots[0]}
-          }
-          if(opts.source&&changedFile(opts.source,m.snapshot()))throw Error('版本已变化，请重新核对。')
+          const before=m.snapshot()
           if(opts.initial){
             const now=opts.diskVersion!==undefined?await m.rpc('disk',{path:before.path}):null
-            if(now&&now.version!==opts.diskVersion){
-              if(opts.source)throw Error('版本已变化，请重新核对。')
-              opts.onChanged(now)
-              return
-            }
+            if(now&&now.version!==opts.diskVersion){opts.onChanged(now);return}
             const latest=m.snapshot()
-            if(!current()||changedFile(opts.initial,latest))throw Error('版本已变化，请重新核对。')
+            if(!current()||latest.path!==opts.initial.path||latest.text!==opts.initial.text||latest.version!==opts.initial.version||latest.recoveryConflict!==opts.initial.recoveryConflict)throw Error('版本已变化，请重新核对。')
           }
           if(kind==='discard'&&opts.candidate)await m.discardStash()
           else if(kind==='restoreLocal')await m.recoverStash(false)
@@ -952,11 +822,11 @@ export function createClient(require, makeEditor=createEditor, window=globalThis
           else if(kind==='overwrite'){
             if(!await m.confirmSave())throw Error(m.snapshot().status)
           }
-          else if(kind==='readPath')target=opts.id??(await m.rpc('openDocument',{path:opts.path,root:opts.root})).documentId??'legacy'
-          else if(kind==='create')target=(await m.rpc('newDraft',{locale:lang(),root:opts.root})).documentId
+          else if(kind==='readPath')target=opts.id??(await m.rpc('openDocument',{path:opts.path})).documentId??'legacy'
+          else if(kind==='create')target=(await m.rpc('newDraft',{locale:lang()})).documentId
           else if(kind==='rescue'||kind==='rescueCurrent'){
             const {recoveryConflict:stash,text,path}=m.snapshot()
-            const copy=await m.rpc('rescue',{path,root:opts.root,text:kind==='rescue'?stash.text:text})
+            const copy=await m.rpc('rescue',{path,text:kind==='rescue'?stash.text:text})
             if(kind==='rescue'&&m.snapshot().recoveryConflict===stash)await m.discardStash()
             target=copy.documentId
           }
@@ -965,7 +835,7 @@ export function createClient(require, makeEditor=createEditor, window=globalThis
           else if(kind==='rename'||kind==='name'){
             const extension=m.snapshot().fresh?opts.name.match(/\.(md|txt)$/i)?.[0]:undefined
             await m.file('rename',{...opts,extension})
-          }else if(kind==='copy')target=(await m.file('duplicate',{locale:lang(),root:opts.root,diskVersion:opts.diskVersion})).copyId
+          }else if(kind==='copy')target=(await m.file('duplicate',{locale:lang(),diskVersion:opts.diskVersion})).copyId
           if(!current())return
           options(null)
           if(target){
@@ -1005,11 +875,7 @@ export function createClient(require, makeEditor=createEditor, window=globalThis
         requestAnimationFrame(()=>props.inputActions.focus?.())
         return true
       }}
-      const roots=tabs(sid).map(other=>{
-        const key=bindings.get(label(sid,other))
-        return key&&editors.get(bookKey(sid,key==='legacy'?undefined:key))?.snapshot().workspaceId
-      }).filter(Boolean)
-      const page={id,sid,roots,uid:tab.contentId,save,clearError:()=>fail(''),act,options,error,modal,busy,back,pick:pickPage,choose:(path,id,root)=>act('readPath',{path,id,root})}
+      const page={id,sid,uid:tab.contentId,save,clearError:()=>fail(''),act,options,error,modal,busy,back,pick:pickPage,choose:(path,id)=>act('readPath',{path,id})}
       return h('div',{ref:container,onKeyDownCapture:e=>{
         if(id&&!picking&&!modal&&(e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='s'&&!e.altKey&&!e.shiftKey){
           e.preventDefault();e.stopPropagation();if(!e.nativeEvent.isComposing)save()
@@ -1017,7 +883,7 @@ export function createClient(require, makeEditor=createEditor, window=globalThis
       },onFocusCapture:()=>focus(sid,id),onPointerDownCapture:()=>focus(sid,id),'data-writing':id,style:{height:'100%'}},
         id&&h('div',{hidden:picking,style:{height:'100%'}},h(Body,{...props,inputActions,key:id,m,page})),
         (!id||picking)&&h(Picker,{page,m}),
-        modal&&typeof modal==='object'?h(Destination,{page,choice:modal,m}):modal&&h(['compare','discard','overwrite'].includes(modal)?SafetyDialog:NameDialog,{page,m,kind:modal}))
+        modal&&h(['compare','discard','overwrite'].includes(modal)?SafetyDialog:NameDialog,{page,m,kind:modal}))
     }
     function slot(name,attrs,component) {
       ctx.effect(()=>ctx.slots.inject(name,()=>ctx.slots.register({name,...attrs},component)))

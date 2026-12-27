@@ -1,7 +1,10 @@
-import {workspaceRoot} from './files.mjs'
+// capabilities.py prepends this probe to the installed index.mjs.
+import {localRoot} from './files.mjs'
+
 // Only called in a disposable test profile, on its own synthetic fixtures.
 export async function probeMove(ctx,sid){
-  const fs=ctx.fs, cwd=await workspaceRoot(ctx,sid)
+  const fs=ctx.fs, cwd=localRoot(await ctx.workspaceFiles.scopeOf(sid),sid)
+  if(!cwd)throw Error('工作区不可用')
   const resolve=name=>fs.resolve(name,{cwd})
   const policy=ctx.get?.('sandboxPolicy')?.resolve({session:ctx.sessions.get(sid)})
   async function move(from,to,{stale=false,hunks}={}){

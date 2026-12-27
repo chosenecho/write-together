@@ -14,22 +14,12 @@ export function connect(ctx,remote){
 export function replica(sessionId,ready,window,documentId,windowId){
   const owner=crypto.randomUUID()
   let exposed=true
-  let initialRead,instance,quoted,seq=-1,revision,generation,subscription,tail=Promise.resolve(),unsent=false,serial=0
+  let instance,quoted,seq=-1,revision,generation,subscription,tail=Promise.resolve(),unsent=false,serial=0
   async function rpc(action,data={}){
     const api=await ready
-    const body=JSON.stringify({sessionId,owner,documentId,action,revision,id:crypto.randomUUID(),...data})
-    let r
-    try{
-      const result=await api.writingTogether.request(body)
-      if(!result.ok)throw Error()
-      r=JSON.parse(result.value??result.data??result.result)
-      if(!r||typeof r!=='object')throw Error()
-    }catch{
-      if(action==='disk')throw Error('无法读取文件，请检查位置和权限。')
-      if(['roots','directory','catalog','list'].includes(action))throw Error('无法获取工作区目录')
-      // Even resolve and hide can persist changes. Only exempt known reads.
-      throw Error('连接中断，保存结果待核对')
-    }
+    const result=await api.writingTogether.request(JSON.stringify({sessionId,owner,documentId,action,revision,id:crypto.randomUUID(),...data}))
+    if(!result.ok)throw Error('连接中断，保存结果待核对')
+    const r=JSON.parse(result.value??result.data??result.result)
     if(r.error && typeof r.error==='string')throw Object.assign(Error(r.error),{code:r.code})
     return r
   }
@@ -129,12 +119,6 @@ export function replica(sessionId,ready,window,documentId,windowId){
         if(!live())break
         const r=JSON.parse(frame.value)
         frame.accept()
-        // The initial snapshot may still be checking the disk. Do not expose
-        // an older watch frame as editable while that check advances revision.
-        if(!instance&&initialRead){
-          await initialRead
-          if(!live())break
-        }
         if(r.instance===instance && r.seq<seq)continue
         const applied=accept(r)
         report()
@@ -155,15 +139,11 @@ export function replica(sessionId,ready,window,documentId,windowId){
       m.flushStash()
     }
   }
-  const refresh=()=>{
-    const read=enqueue(async()=>{
-      const r=await rpc('snapshot')
-      accept(r)
-      report()
-    }).catch(failure)
-    if(!instance)initialRead=read
-    return read
-  }
+  const refresh=()=>enqueue(async()=>{
+    const r=await rpc('snapshot')
+    accept(r)
+    report()
+  }).catch(failure)
   return {...m,report,expose(value){exposed=value;report()},revision:()=>revision,rpc,watch,refresh,restore:refresh,
     async save(){
       const s=m.snapshot()

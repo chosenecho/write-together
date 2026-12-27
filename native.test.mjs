@@ -3,11 +3,13 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {posix} from 'node:path'
+import {localScope} from './tests/helpers/workspace.mjs'
 import {nativeBridge} from './native.mjs'
 import {createWorkspace} from './tests/helpers/client-harness.mjs'
 
 const baseCtx = {
-  workspaceFiles: {scopeOf: async id => ({sessionId:id,roots:[{host:{kind:'local'},rootDir:'/work'}]})},
+  workingDirectory: {ensure: async () => '/work'},
+  workspaceFiles: {scopeOf: async id => localScope(id)},
   fs: {
     resolve: async (path, {cwd} = {}) => posix.resolve(cwd ?? '/work', path),
     contains: (parent, child) => child.startsWith(parent + '/'),

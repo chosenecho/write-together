@@ -2,14 +2,6 @@
   "schema": 1,
   "package": "dsh-writing-together",
   "cases": {
-    "alpha.test.mjs": [
-      "alpha.2 与 RC.1 宿主兼容，开发与编辑器依赖锁定 RC.1，挂载后等待冒号服务键",
-      "写前换根拒绝落盘，改名回读期间换根保留源文件",
-      "原生读取等待编辑器时换根或路径改指另一稿，释放同步且不派发",
-      "嵌套根按真实目标保存与复制，旧根下同名稿保持原样",
-      "旧会话草稿只在原本机根恢复，换根不能保存、复制或访问历史",
-      "远程、混合、多根、跨会话或无效根不能经旧字段触发本机访问及原生同步"
-    ],
     "client.test.mjs": [
       "W01 已移除的操作不能创建、读取或改写文稿",
       "W01 新建文稿写入工作区，返回路径、字符数、保存与展示状态",
@@ -137,7 +129,9 @@
       "apply_patch 无页面拒绝过期版本，重读、整轮修改和撤销保留手改",
       "edit 无页面拒绝过期版本，重读、整轮修改和撤销保留手改",
       "write 无页面拒绝过期版本，重读、整轮修改和撤销保留手改",
+      "会话目录和文件目录在解析文件前拒绝无效的 RC1 工作区",
       "切换目标后拒绝旧轮的撤销、关闭和写入，后台创建仅在视图未关闭时恢复",
+      "原生工具先准备会话文稿，远端调用沿用宿主执行结果",
       "域存储失败时阻止新建，落盘后丢记录也不重放",
       "接近 1 MiB 的手稿订阅释放后无后台轮询，恢复记录只在脏稿时保存正文",
       "提交前取消不落盘，拒绝切稿后的旧操作",
@@ -159,30 +153,6 @@
       "编辑链接文字保留地址，跨链接边界时保留未改部分",
       "表格用分隔线简排，链接显示文字，图片显示替代文字，HTML 保持字面",
       "跨段改写和删除都能闭合两端格式，不留下孤立标记"
-    ],
-    "multidir.test.mjs": [
-      "中断的跨目录另存重启后，查看目标按原记录打开副本，不创建或删除文件",
-      "只读可打开和暂存，失效后的输入保留，恢复授权后同名外改只触发本稿冲突",
-      "只读拒绝保存后明确反馈，恢复权限后只写原目录",
-      "多目录新稿保存失败后另存当前稿沿用原根，另存回执中断仍可见",
-      "多目录本地暂存沿用来源目录一键另存，丢回执不清候选也不重发",
-      "多目录选稿从当前稿件所在目录开始，取消返回保留正文且不写盘",
-      "工具同名稿按目录和 ID 隔离，原生读取只协调命中稿，跨目录仅另存",
-      "新稿命名沿用所选目录，起始目录从环境移除或切换后禁止写旧稿",
-      "显式选择真实同名子文件可打开保存，工具和列表共用绑定，创建及另存不允许猜测",
-      "比较、丢弃和覆盖均显示受影响稿件，二次外改后禁止重复覆盖",
-      "比较内另存重查到单目录仍需确认，文件复核断连不报保存未知",
-      "注册表存在但会话、环境或资源暂不可查时不回退起始根，缺省注册表才兼容单根",
-      "目录只取默认环境和会话授权的物理交集，拒绝私人路径、重定向和歧义写入",
-      "目录查询期间重复点击只查一次，单目录也不能另存查询后变化的正文",
-      "移除起始根后保留会话锚、隔离同名稿，重启只从日志恢复且明确另存一次",
-      "等待自动保存回执期间又编辑，停止本轮另存并保留新输入",
-      "自动保存已落盘而回执未到时，另存等待原回执再核对来源，不重复保存",
-      "覆盖已落盘但未收到回执，仅按原稿核对并清除待核对记录，不重写",
-      "重启冲突稿比较退出后目录回执中断，只重查目录，确认后才另存",
-      "面板冲突时移除起始根，只剩 B 仍先确认来源和目标，取消无写入",
-      "面板选择额外目录后自动保存到该目录，另存副本可选起始目录",
-      "首次保存回执丢失后又收到输入，重启确认旧写入仍保留后续草稿"
     ],
     "native.test.mjs": [
       "apply_patch 与 str_replace_editor 也按活动文稿接管，保留原始参数对象",
@@ -213,6 +183,7 @@
       "轮次以会话和当前 turn/start 为准，同轮追加不拆步，轮外不沿用上一轮"
     ],
     "policy.test.mjs": [
+      "单一本机根目录按原值用于文件解析和文稿绑定",
       "工作区写入携带实时会话沙箱策略，只读策略拒绝保存与新建，无会话时拒绝写入"
     ],
     "product-regression.test.mjs": [
@@ -274,13 +245,11 @@
       "两个订阅窗口同步，卸载后不消费消息，重连直接读取完整最新快照",
       "历史写入失败保留内存并重试，缓存损坏仍可打开原稿",
       "只查看宿主草稿不产生本地候选，开始组词后只暂存本窗口输入",
-      "只读目录和磁盘查询中断与可能落盘的操作分别提示，未知操作保守处理",
       "在途保存只确认对应稿，保存完成前再次输入仍显示未保存",
       "并发手改只接受一个依据版本，另一窗口保留原文和本地输入",
       "未决保存重启后仅查看再断线不重写，用户明确保存后才落盘",
       "空闲后释放正文，切回可重做，外部改稿后不还原过期历史",
       "空闲释放 200 个会话，保留订阅、组词、在途操作和未保存稿，重载核对磁盘",
-      "首帧订阅先到，初始磁盘核对完成前不把旧版本交给用户编辑",
       "首页点击文稿时订阅先到不能误报关闭，外部文件与冲突草稿同时保留"
     ],
     "tests/test_regressions.py": [
@@ -324,27 +293,25 @@
     ]
   },
   "testSources": {
-    "alpha.test.mjs": "5a69e3e8353a6c9c5c211b7d45456caa254f9bc06259d2044b12170f67f26c8f",
     "client.test.mjs": "6e8a7ff042c6ca5c6a0020ae0574592f06475f473b1eed613e71f0ec565a65fa",
-    "documents.test.mjs": "33b5253e8f0fa28c95e3649dd3dc41fed68ebd725562b33251c3703f22c741aa",
+    "documents.test.mjs": "119fed22bfaf14f79291ba9fa27663738cdb26f9269b11fa7fa692fbb749abba",
     "files.test.mjs": "65e3eb2ce123dcef758d29eea8ac62f3a05817defb1f3a7192c319151a2d482d",
-    "index.test.mjs": "a24d48341136e0e3ffef98b521fe1c63eb266db9ed8a4d9744eaeb532f0fa65a",
+    "index.test.mjs": "69b21b2f6826f008ec79757096724dd3cb5b07f9fe5ef7856c5d1cc8c24720e4",
     "markdown.test.mjs": "b0758218aaf2fa452a3d7a4f7ee83b7198c589ea321025b595490cd227870270",
-    "multidir.test.mjs": "1da847779b28c05f6eedfb104feece30d512bd368c5ebe41a12a9c01b44fb63f",
-    "native.test.mjs": "1a9c4306cefe34a88161bd450441cbfe35e496176c1f581304a4a894fd71b929",
-    "policy.test.mjs": "85d7a99cc98bf99f1af531d0b6415027c623cd55556d5495678c0547ba7717c1",
+    "native.test.mjs": "e0e11a031e288001a33b77374fec86d8793072b303a1df2e16faeb572133f7ac",
+    "policy.test.mjs": "d5d93ca4d964a8fffc2cd31f3263d92cb01f3528087e1a88bded19efe42b6197",
     "product-regression.test.mjs": "e2cdeac278a3041b25925f1c4785a18f5a01d65ed26014133bc1b910f8a4aba2",
     "regression.test.mjs": "21cf84bcb2ae045c2e41a4224e8e571e82a54b320e7f95db4194155482be342f",
     "release.test.mjs": "4182defeac2cd4ad3a2f7fc24bd3144165a654a3c1b8b21b135bb934f520498f",
-    "replica.test.mjs": "db36974dee4ddb16b8d00fcfb27e16c3c1cd85cff5638b42fafe2e347087580b",
+    "replica.test.mjs": "ea9939d0aa7a8938d38763cd1c923faef4c08cf98a12b256bfa270b0d91327ef",
     "tests/check-plugin.mjs": "981397004b46e0e0f03f1f3813da6a857626a6fbf5fbf8663039ec62d5d40a24",
     "tests/helpers/client-harness.mjs": "d52da680d9fab8dac6bd5f146b9d49187bdcb9a303fcad18bc75e5bab50be5cb",
     "tests/helpers/dsh-tools-stub.mjs": "bbf8cfefa64ee0de56c95f5637075c4f54a738c787517503a81fbf735301e3de",
-    "tests/helpers/workspace.mjs": "c28f3e4d17edcb3acf629a592dd870c3ab288ed16e922888822bb7dfa623ddbb",
-    "tests/history-memory.mjs": "648cab4a54e1890eb40638b3fa4b3e0ec2e99435bf1b9feea4116a7d6fa3b4bc",
-    "tests/product/panel.mjs": "d662662d08990d6ecb623d8d4a5efcf95040ebc577e84d99e1c839d770daf698",
+    "tests/helpers/workspace.mjs": "f61174d0bf8879bd23a9083ce8358e1aebbab2f923332e84caba13013553667f",
+    "tests/history-memory.mjs": "69d98ac37a6c6980b0909fb0032fa12a0e120c6cacaab52a938a7ba069313023",
+    "tests/product/panel.mjs": "986a9e905f26c20ed5cca42a7dc2264a71a153dac4ec6fbbaab5b95370c052f7",
     "tests/regression/checks.py": "7fa5aa31e9493bde92bb5d304d2de7887e454f5fd5a0d183c4772709a0fc61d4",
-    "tests/regression/client.mjs": "74378eca0e4a0ec1b1063f856c311bc02dccbf8e59e7f85c6164db3457128b37",
+    "tests/regression/client.mjs": "a7f8c1d406616ae3164a8f06fa3bb085cc796433f2231140311e8dac5e07129f",
     "tests/regression/server.mjs": "df2f4db2e342b302f25f01cef4c11260ef0afb044688d11ce4dd5c888ca62b71",
     "tests/test_regressions.py": "663cab6910dec76524cda829938dbb0c91e8644ac2ded1b7bee22e67784426c5",
     "ui-contract.test.mjs": "ef016c8fa164bb8743fb6e6e5485cfcf50aae701e85a5b1ac6ba6887f3cf446e"
