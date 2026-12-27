@@ -3,7 +3,7 @@
   "package": "dsh-writing-together",
   "cases": {
     "alpha.test.mjs": [
-      "alpha.2 宿主、服务与编辑器依赖一致，挂载后等待冒号服务键",
+      "alpha.2 与 RC.1 宿主兼容，开发与编辑器依赖锁定 RC.1，挂载后等待冒号服务键",
       "写前换根拒绝落盘，改名回读期间换根保留源文件",
       "原生读取等待编辑器时换根或路径改指另一稿，释放同步且不派发",
       "嵌套根按真实目标保存与复制，旧根下同名稿保持原样",
@@ -324,7 +324,7 @@
     ]
   },
   "testSources": {
-    "alpha.test.mjs": "35b3b9139717f360a8a717a01e34ef7c7abf6f45c8c4870e8e9e2ac4de6f69d6",
+    "alpha.test.mjs": "5a69e3e8353a6c9c5c211b7d45456caa254f9bc06259d2044b12170f67f26c8f",
     "client.test.mjs": "6e8a7ff042c6ca5c6a0020ae0574592f06475f473b1eed613e71f0ec565a65fa",
     "documents.test.mjs": "33b5253e8f0fa28c95e3649dd3dc41fed68ebd725562b33251c3703f22c741aa",
     "files.test.mjs": "65e3eb2ce123dcef758d29eea8ac62f3a05817defb1f3a7192c319151a2d482d",

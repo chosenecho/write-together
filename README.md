@@ -24,7 +24,7 @@
 
 正式版参考 · [复制安装源地址](https://chosenecho.github.io/try-together-index/) · [让 AI 用命令行安装](https://github.com/ChosenEcho/try-together/blob/main/document/install-ai.md)
 
-一起写作 `0.6.1`（`dsh-writing-together`）可独立使用，适用于 DeepSeek Harness `0.4.0-alpha.2` 的 Web 客户端。
+一起写作 `0.6.1`（`dsh-writing-together`）可独立使用，面向 DeepSeek Harness `0.4.0-rc.1` 和 `0.4.0-alpha.2` 的 Web 客户端。
 
 会话需要一个明确的本机起始目录，可使用 DSH 工作区中已授权的其他本机目录。暂不支持远程会话。安装前核对包内 `engines.dsh`，同版本号的旧包不能用于此宿主。以下索引安装步骤仅适用于索引已有匹配包时。
 

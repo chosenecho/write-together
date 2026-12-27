@@ -12,12 +12,13 @@ const scope=(...roots)=>({sessionId:'s',roots})
 const work=local('/work')
 const remote={host:{kind:'exec-host',id:'server'},rootDir:'/work'}
 
-test('alpha.2 宿主、服务与编辑器依赖一致，挂载后等待冒号服务键',async()=>{
+test('alpha.2 与 RC.1 宿主兼容，开发与编辑器依赖锁定 RC.1，挂载后等待冒号服务键',async()=>{
   const json=name=>JSON.parse(readFileSync(new URL(name,import.meta.url)))
-  const pkg=json('./package.json'),version='0.4.0-alpha.2'
-  assert.equal(pkg.engines.dsh,version)
+  const pkg=json('./package.json'),version='0.4.0-rc.1',hosts='0.4.0-alpha.2 || 0.4.0-rc.1'
+  assert.equal(pkg.engines.dsh,hosts)
   for(const name of ['home-paths','tools','typert-protocol','storage-domain'])
-    assert.equal(pkg.peerDependencies['@deepseek-ai/dsh-'+name],version)
+    assert.equal(pkg.peerDependencies['@deepseek-ai/dsh-'+name],hosts)
+  assert.equal(pkg.peerDependencies['@deepseek-ai/cordis'],'~4.2.2-alpha.4 || ~4.3.0')
   assert.equal(pkg.devDependencies['@deepseek-ai/dsh-tools'],version)
   assert.equal(json('./markdown/package.json').dependencies['@deepseek-ai/dsh-typert-protocol'],version)
   const lock=json('./markdown/package-lock.json').packages

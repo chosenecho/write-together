@@ -1,6 +1,6 @@
 # 一起写作 · 文档导航
 
-**DSH 0.4.0-alpha.2**　文稿归属、保存与草稿恢复 · [需求与待办](PRD.md#dsh-04-适配与待办) · [适配设计](architecture.md#dsh-04-适配设计) · [专项验收](testing.md#dsh-04-专项验收)
+**DSH 0.4.0-rc.1 与 0.4.0-alpha.2**　文稿归属、保存与草稿恢复 · [需求与待办](PRD.md#dsh-04-适配与待办) · [适配设计](architecture.md#dsh-04-适配设计) · [专项验收](testing.md#dsh-04-专项验收)
 
 [使用与升级](../README.md) · [开发约定](../AGENTS.md) · [版本变更](../CHANGELOG.md) · [发布清单](../RELEASING.md)
 
