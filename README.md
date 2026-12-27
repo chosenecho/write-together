@@ -24,14 +24,14 @@
 
 正式版参考 · [复制安装源地址](https://chosenecho.github.io/try-together-index/) · [让 AI 用命令行安装](https://github.com/ChosenEcho/try-together/blob/main/document/install-ai.md)
 
-一起写作 `0.6.1`（`dsh-writing-together`）可独立使用，仅支持 DeepSeek Harness `0.4.0-rc.1` 的 Web 客户端。
+一起写作 `0.7.0`（`dsh-writing-together`）可独立使用，仅支持 DeepSeek Harness `0.4.0-rc.1` 的 Web 客户端。
 
-请使用本分支构建的包，核对包内的 `engines.dsh`。已发布的同版本旧包不包含本次适配。在本分支目录执行以下命令。
+从源码安装时，请在本版本源码目录执行以下命令。
 
 ```sh
 npm run build:editor
 npm pack
-dsh plugin --profile web add "./dsh-writing-together-0.6.1.tgz"
+dsh plugin --profile web add "./dsh-writing-together-0.7.0.tgz"
 ```
 
 启用插件并完整重启 Harness，在插件详情核对实际版本，再到右侧栏打开「写作」。
@@ -40,7 +40,7 @@ dsh plugin --profile web add "./dsh-writing-together-0.6.1.tgz"
 
 先把未完成的草稿保存成 Markdown 或 TXT 文件，备份工作区和 Harness 配置。**0.3.x 的内部草稿和撤销记录不会迁移。** 已保存的文稿可继续打开。
 
-- 已装 `dsh-writing-together`（如 0.5.x）时，请用本分支生成的安装包更新。
+- 已装 `dsh-writing-together`（如 0.5.x）时，请用本版本的安装包更新。
 - 仍用 `dsh-writing` 时，先停用并移除旧包，再在同一配置中安装并启用 `dsh-writing-together`。请勿同时启用两个包。
 
 升级后完整重启 Harness，核对版本，打开一篇已保存的文稿检查正文。
