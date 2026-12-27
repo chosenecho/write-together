@@ -4,6 +4,10 @@ import {document} from '../../files.mjs'
 
 const LIMIT = 1024 * 1024
 
+export function localScope(sessionId, rootDir = '/work') {
+  return {sessionId, roots: [{host: {kind: 'local'}, rootDir}]}
+}
+
 export function fixture() {
   const files = new Map()
   const stats = {readBytes: 0, writes: []}
@@ -61,7 +65,8 @@ export function fixture() {
   }
   const ctx = {
     fs,
-    workspaceFiles: {scopeOf: id => id === 's' ? {workspaceRoot: '/work'} : undefined},
+    workingDirectory: {ensure: async () => '/work'},
+    workspaceFiles: {scopeOf: id => id === 's' ? localScope(id) : undefined},
   }
   const call = (data = {}) => document(ctx, {sessionId: 's', path: '写作/a.md', ...data})
   return {control, fs, ctx, call}

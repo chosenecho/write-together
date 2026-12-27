@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {Manuscripts} from './service.mjs'
 import {nativeBridge} from './native.mjs'
-import {fixture} from './tests/helpers/workspace.mjs'
+import {fixture,localScope} from './tests/helpers/workspace.mjs'
 
 function setup(t){
   const {ctx,control}=fixture()
@@ -10,7 +10,7 @@ function setup(t){
     assert.equal(version,control.files.get(file).version)
     control.files.delete(file)
   }
-  ctx.workspaceFiles.scopeOf=id=>['s','b'].includes(id)?{workspaceRoot:'/work'}:undefined
+  ctx.workspaceFiles.scopeOf=id=>['s','b'].includes(id)?localScope(id):undefined
   control.put('/work/A/story.md','alpha')
   control.put('/work/B/story.md','beta')
   const table=new Map()

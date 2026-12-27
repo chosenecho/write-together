@@ -128,7 +128,7 @@ export function panel(t,ws){
       }}
     }
   }
-  const ctx={locale,remote:transport,inject:(_,fn)=>fn(ctx),effect:fn=>fn(),on(){},
+  const ctx={locale,remote:transport,inject:(deps,fn)=>{assert.deepEqual(deps,['remote:writingTogether']);return fn(ctx)},effect:fn=>fn(),on(){},
     slots:{inject:(_,fn)=>fn(),register:({name},fn)=>slots.set(name,fn)},
     sidebarRightTabs:{register(){}},sidebarRight:{
       registerCloseHandler(){},tabsIn:()=>tabs,active:()=>active,isExpanded:()=>true,

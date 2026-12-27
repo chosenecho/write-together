@@ -6,7 +6,7 @@ import {mkdir,readFile,unlink,writeFile} from 'node:fs/promises'
 import {join,isAbsolute,relative} from 'node:path'
 import {tmpdir} from 'node:os'
 import {createEditor,untitled} from './editor.mjs'
-import {document,namedPath,renameFile} from './files.mjs'
+import {document,localRoot,namedPath,renameFile} from './files.mjs'
 
 // Keep one copy of a revision shared by successive full replacements.
 const compress=promisify(zstdCompress)
@@ -537,9 +537,9 @@ export class Manuscripts {
   has(sid){return this.books.has(sid)||!!this.table.get(sid)}
   async scope(sid){
     if(this.closed || typeof sid!=='string'||!sid)throw Error('会话不可用')
-    const scope=await this.ctx.workspaceFiles.scopeOf(sid)
-    if(!scope?.workspaceRoot)throw Error('工作区不可用')
-    return scope.workspaceRoot
+    const root=localRoot(await this.ctx.workspaceFiles.scopeOf(sid),sid)
+    if(!root)throw Error('工作区不可用')
+    return root
   }
   // Release quiet sessions without dropping live input, a turn or an in-flight operation.
   idle(b){

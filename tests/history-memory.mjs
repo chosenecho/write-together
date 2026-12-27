@@ -1,5 +1,5 @@
 import {Manuscripts} from '../service.mjs'
-import {fixture} from './helpers/workspace.mjs'
+import {fixture,localScope} from './helpers/workspace.mjs'
 import {strict as assert} from 'node:assert'
 import {randomBytes} from 'node:crypto'
 import {statSync} from 'node:fs'
@@ -16,7 +16,7 @@ const body=(sid,i)=>mode==='random'?randomBytes(size/4*3).toString('base64'):
   mode==='rewrite'?(i.toString().padStart(2,'0')+'abcde.\n').repeat(Math.floor(size/9)):
   'a'.repeat(size-4)+String(i).padStart(4,'0')
 const {ctx,control}=fixture()
-ctx.workspaceFiles.scopeOf=()=>({workspaceRoot:'/work'})
+ctx.workspaceFiles.scopeOf=id=>localScope(id)
 const table=new Map()
 table.put=table.set
 const svc=new Manuscripts(ctx,table)

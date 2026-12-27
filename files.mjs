@@ -1,3 +1,14 @@
+import {isAbsolute} from 'node:path'
+
+export function localRoot(scope, sessionId) {
+  if (typeof sessionId !== 'string' || !sessionId || scope?.sessionId !== sessionId ||
+      !Array.isArray(scope.roots)) return
+  const [root] = scope.roots
+  if (root?.host?.kind !== 'local') return
+  const {rootDir} = root
+  if (typeof rootDir === 'string' && !rootDir.includes('\0') && isAbsolute(rootDir)) return rootDir
+}
+
 const limit = 1024 * 1024
 const manuscript = /\.(md|txt)$/i
 
@@ -28,15 +39,15 @@ async function listDrafts(fs, root, detailed) {
 }
 
 export async function document(ctx, {sessionId, action, path, text, version, signal}) {
-  const scope = await ctx.workspaceFiles.scopeOf(sessionId)
-  if (!scope) throw Error('scope')
-  if (action === 'list'||action==='catalog') return listDrafts(ctx.fs,await ctx.fs.resolve(scope.workspaceRoot),action==='catalog')
+  const rootDir = localRoot(await ctx.workspaceFiles.scopeOf(sessionId), sessionId)
+  if (!rootDir) throw Error('scope')
+  if (action === 'list'||action==='catalog') return listDrafts(ctx.fs,await ctx.fs.resolve(rootDir),action==='catalog')
   if (typeof path !== 'string' || !manuscript.test(path) ||
       /[\x00-\x1f:]/.test(path.replace(/^[a-z]:[\\/]/i, '/')) ||
       path.split(/[\\/]/).includes('..')) throw Error('path')
   const fs = ctx.fs
-  const root = await fs.resolve(scope.workspaceRoot)
-  const file = await fs.resolve(path, {cwd:scope.workspaceRoot})
+  const root = await fs.resolve(rootDir)
+  const file = await fs.resolve(path, {cwd:rootDir})
   if (!fs.contains(root, file) || !/\.(md|txt)$/i.test(fs.processPath(file))) throw Error('path')
   if (action === 'read') {
     const info = await fs.stat(file)
@@ -49,7 +60,7 @@ export async function document(ctx, {sessionId, action, path, text, version, sig
     try { content = new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes) }
     catch { throw Object.assign(new TypeError('Invalid UTF-8 encoding'),{code:'WRITING_ENCODING'}) }
     if (content.includes('\0') || (await fs.stat(file)).version !== info.version) throw Error('read')
-    return {text:content,version:info.version,workspaceId:scope.workspaceRoot,filePath:fs.processPath(file)}
+    return {text:content,version:info.version,workspaceId:rootDir,filePath:fs.processPath(file)}
   }
   if (typeof text !== 'string' || text.includes('\0') || Buffer.byteLength(text)>limit) throw Error('size')
   if (action !== 'create' && !(action === 'save' && typeof version === 'string' && version)) throw Error('action')
@@ -68,7 +79,7 @@ export async function document(ctx, {sessionId, action, path, text, version, sig
   const policy=policyService?.resolve({session})
   signal?.throwIfAborted()
   const saved = await fs.writeText(file,text,intent,signal,policy)
-  return {version:saved.version,workspaceId:scope.workspaceRoot,filePath:fs.processPath(file)}
+  return {version:saved.version,workspaceId:rootDir,filePath:fs.processPath(file)}
 }
 
 // DSH moveFile normalizes text. Publish the exact UTF-8 bytes and verify the new
@@ -80,8 +91,8 @@ export async function renameFile(ctx,sessionId,path,destination,version){
   const saved=await document(ctx,{sessionId,action:'create',path:destination,text:original.text})
   const copy=await read(destination)
   if(copy.version!==saved.version || copy.text!==original.text)throw Error('新文件待核对，原稿未删除')
-  const {fs}=ctx,scope=await ctx.workspaceFiles.scopeOf(sessionId)
-  if(scope?.workspaceRoot!==original.workspaceId||copy.workspaceId!==original.workspaceId)throw Error('工作区已变更')
+  const {fs}=ctx,rootDir=localRoot(await ctx.workspaceFiles.scopeOf(sessionId),sessionId)
+  if(!rootDir||rootDir!==original.workspaceId||copy.workspaceId!==original.workspaceId)throw Error('工作区已变更')
   const file=await fs.resolve(path,{cwd:original.workspaceId})
   const policy=ctx.get?.('sandboxPolicy'),session=policy&&ctx.sessions.get(sessionId)
   if(policy&&!session)throw Error('会话不可用')

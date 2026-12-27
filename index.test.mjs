@@ -1,5 +1,5 @@
 import {Manuscripts} from './service.mjs'
-import {fixture} from './tests/helpers/workspace.mjs'
+import {fixture,localScope} from './tests/helpers/workspace.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {registerHooks} from 'node:module'
@@ -122,7 +122,7 @@ function setup(){
   const table=new Map()
   table.put=(k,v)=>table.set(k,structuredClone(v))
   ctx.table=table
-  ctx.workspaceFiles.scopeOf=id=>['s','b'].includes(id)?{workspaceRoot:'/work'}:undefined
+  ctx.workspaceFiles.scopeOf=id=>['s','b'].includes(id)?localScope(id):undefined
   const host=load(ctx)
   const session={id:'s'}
   const run=async(action,args={},id=crypto.randomUUID(),signal)=>JSON.parse(await host.tools[0].execute({action,...args},{agent:{session},signal,callId:id}))
@@ -130,6 +130,32 @@ function setup(){
   const disk=(path='a.md')=>control.files.get('/work/'+path)?.text
   return {...host,control,session,run,rpc,disk,table}
 }
+
+test('会话目录和文件目录在解析文件前拒绝无效的 RC1 工作区',async()=>{
+  const {ctx,rpc}=setup()
+  ctx.fs.resolve=()=>assert.fail('不能解析文件路径')
+  for(const scope of [
+    undefined, {sessionId:'s',workspaceRoot:'/work'}, localScope('b'),
+    {sessionId:'s',roots:[]},
+    {sessionId:'s',roots:[{host:{kind:'remote'},rootDir:'/work'}]},
+    {sessionId:'s',roots:[{rootDir:'/work'}]},
+    localScope('s',''), localScope('s','relative'), localScope('s','/work\0bad')
+  ]){
+    ctx.workspaceFiles.scopeOf=()=>scope
+    await assert.rejects(rpc('directory'),/工作区不可用/)
+    await assert.rejects(rpc('catalog'),/^Error: scope$/)
+  }
+})
+
+test('原生工具先准备会话文稿，远端调用沿用宿主执行结果',async()=>{
+  const {service,hooks,session}=setup()
+  const calls=[]
+  service.prepareNative=sid=>calls.push(sid)
+  const exec={agent:{session},name:'read',host:{id:'remote'},arguments:{file_path:'a.md'}}
+  const result={value:'remote'}
+  assert.equal(await hooks.get('tools/execute')[0](exec,async()=>{calls.push('next');return result}),result)
+  assert.deepEqual(calls,[session.id,'next'])
+})
 
 test('无页面创建、查询、另存、重发与关闭不需要客户端接单',async()=>{
   const {run,control,disk,rpc}=setup()

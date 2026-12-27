@@ -22,19 +22,25 @@
 
 ## 安装与升级
 
-[复制安装源地址](https://chosenecho.github.io/try-together-index/) · [让 AI 用命令行安装](https://github.com/ChosenEcho/try-together/blob/main/document/install-ai.md)
+正式版参考 · [复制安装源地址](https://chosenecho.github.io/try-together-index/) · [让 AI 用命令行安装](https://github.com/ChosenEcho/try-together/blob/main/document/install-ai.md)
 
-一起写作 `0.6.1`（`dsh-writing-together`）可独立使用，适用于 DeepSeek Harness `0.3.0-rc.1` 至 `0.3.0-rc.5` 的 Web 客户端。
+一起写作 `0.6.1`（`dsh-writing-together`）可独立使用，仅支持 DeepSeek Harness `0.4.0-rc.1` 的 Web 客户端。
 
-1. 在「插件 → 实验性插件」中启用「自定义插件索引」。
-2. 打开「插件 → 发现 → 添加索引源」，添加系列索引 `https://chosenecho.github.io/try-together-index/index.json`。
-3. 搜索「一起写作」，安装并启用对应的包。如有提示再重启 Harness，在插件详情核对实际版本，再到右侧栏打开「写作」。
+请使用本分支构建的包，核对包内的 `engines.dsh`。已发布的同版本旧包不包含本次适配。在本分支目录执行以下命令。
+
+```sh
+npm run build:editor
+npm pack
+dsh plugin --profile web add "./dsh-writing-together-0.6.1.tgz"
+```
+
+启用插件并完整重启 Harness，在插件详情核对实际版本，再到右侧栏打开「写作」。
 
 ### 从旧版升级
 
 先把未完成的草稿保存成 Markdown 或 TXT 文件，备份工作区和 Harness 配置。**0.3.x 的内部草稿和撤销记录不会迁移。** 已保存的文稿可继续打开。
 
-- 已装 `dsh-writing-together`（如 0.5.x）时，在「发现」里刷新，若显示「更新」即可更新同名包。
+- 已装 `dsh-writing-together`（如 0.5.x）时，请用本分支生成的安装包更新。
 - 仍用 `dsh-writing` 时，先停用并移除旧包，再在同一配置中安装并启用 `dsh-writing-together`。请勿同时启用两个包。
 
 升级后完整重启 Harness，核对版本，打开一篇已保存的文稿检查正文。
