@@ -160,6 +160,13 @@
       "表格用分隔线简排，链接显示文字，图片显示替代文字，HTML 保持字面",
       "跨段改写和删除都能闭合两端格式，不留下孤立标记"
     ],
+    "multidir.test.mjs": [
+      "只读可打开和暂存，失效后的输入保留，恢复授权后同名外改只触发本稿冲突",
+      "工具同名稿按目录和 ID 隔离，原生读取只协调命中稿，跨目录仅另存",
+      "新稿命名沿用所选目录，起始目录从环境移除或切换后禁止写旧稿",
+      "目录只取默认环境和会话授权的物理交集，拒绝私人路径、重定向和歧义写入",
+      "面板选择额外目录后自动保存到该目录，另存副本可选起始目录"
+    ],
     "native.test.mjs": [
       "apply_patch 与 str_replace_editor 也按活动文稿接管，保留原始参数对象",
       "apply_patch 的 Add、Delete 与 Move 目标也识别为活动稿，其他文件补丁不接管",
@@ -302,10 +309,11 @@
     "client.test.mjs": "6e8a7ff042c6ca5c6a0020ae0574592f06475f473b1eed613e71f0ec565a65fa",
     "documents.test.mjs": "33b5253e8f0fa28c95e3649dd3dc41fed68ebd725562b33251c3703f22c741aa",
     "files.test.mjs": "65e3eb2ce123dcef758d29eea8ac62f3a05817defb1f3a7192c319151a2d482d",
-    "index.test.mjs": "8f05323b2ba03ed8e425764df6d7637ddfc9b2a578d8b0a0cfd3a07d596e14a7",
+    "index.test.mjs": "a24d48341136e0e3ffef98b521fe1c63eb266db9ed8a4d9744eaeb532f0fa65a",
     "markdown.test.mjs": "b0758218aaf2fa452a3d7a4f7ee83b7198c589ea321025b595490cd227870270",
+    "multidir.test.mjs": "e2628d2f273b1a835bf5e9156c182aada5eee3f0b3fc0aec70ce88b2a21557ac",
     "native.test.mjs": "1a9c4306cefe34a88161bd450441cbfe35e496176c1f581304a4a894fd71b929",
-    "policy.test.mjs": "9e701d87ea787d85d2b6f5fab0aa3a41f357efef1fc34d8ba1ae37947f4ec4a0",
+    "policy.test.mjs": "85d7a99cc98bf99f1af531d0b6415027c623cd55556d5495678c0547ba7717c1",
     "product-regression.test.mjs": "e2cdeac278a3041b25925f1c4785a18f5a01d65ed26014133bc1b910f8a4aba2",
     "regression.test.mjs": "21cf84bcb2ae045c2e41a4224e8e571e82a54b320e7f95db4194155482be342f",
     "release.test.mjs": "4182defeac2cd4ad3a2f7fc24bd3144165a654a3c1b8b21b135bb934f520498f",

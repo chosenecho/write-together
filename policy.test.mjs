@@ -33,11 +33,14 @@ test('工作区写入携带实时会话沙箱策略，只读策略拒绝保存�
 
   policy.mode = 'read-only'
   await assert.rejects(document(ctx, {sessionId: 's', action: 'save', path: 'a.md', text: '修改', version: '1'}), /denied/)
-  assert.equal(seen[1].intent.kind, 'replaceIfVersion')
-  assert.equal(seen[1].intent.version, '1')
-  assert.equal(seen[1].policy, policy)
   await assert.rejects(document(ctx, {sessionId: 's', action: 'create', path: 'b.md', text: 'draft'}), /denied/)
 
+  assert.equal(seen.length,1)
+  policy.mode='workspace-write'
+  await document(ctx,{sessionId:'s',action:'save',path:'a.md',text:'修改',version:'1'})
+  assert.equal(seen[1].policy, policy)
+  assert.equal(seen[1].intent.kind,'replaceIfVersion')
+  assert.equal(seen[1].intent.version,'1')
   ctx.sessions.get = () => undefined
   await assert.rejects(document(ctx, {sessionId: 's', action: 'create', path: 'c.md', text: 'draft'}), /session/)
 })

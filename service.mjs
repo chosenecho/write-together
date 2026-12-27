@@ -3,10 +3,10 @@ import {promisify} from 'node:util'
 import {zstdCompress,zstdDecompressSync} from 'node:zlib'
 import {hash,randomUUID} from 'node:crypto'
 import {mkdir,readFile,unlink,writeFile} from 'node:fs/promises'
-import {join,isAbsolute,relative} from 'node:path'
+import {join,basename} from 'node:path'
 import {tmpdir} from 'node:os'
 import {createEditor,untitled} from './editor.mjs'
-import {document,namedPath,renameFile,workspaceRoot} from './files.mjs'
+import {document,namedPath,renameFile,workspaceRoot,workspaceRoots,location} from './files.mjs'
 
 // Keep one copy of a revision shared by successive full replacements.
 const compress=promisify(zstdCompress)
@@ -35,7 +35,7 @@ function resolveAssignment(documents,a){
   const names=new Map()
   for(const d of open){
     const path=d.path.replaceAll('\\','/')
-    for(const name of [path,path.split('/').pop()]){
+    for(const name of [path,path.split('/').pop(),...(d.root?[basename(d.root)+'/'+path,join(d.root,path).replaceAll('\\','/')]:[])]){
       for(const alias of [name,name.replace(/\.(md|txt)$/i,'')]){
         if(!alias)continue
         if(!names.has(alias))names.set(alias,new Set())
@@ -113,18 +113,20 @@ export class Manuscripts {
     return this.documentPrefix(sid)+documentId
   }
   async openDocument(sid,path,expectedRoot){
-    const root=await this.scope(sid)
-    if(expectedRoot!==undefined && root!==expectedRoot)throw stale()
+    const roots=await workspaceRoots(this.ctx,sid)
+    const selected=location(roots,expectedRoot,path)
+    const root=selected.root
+    path=selected.path
     if(typeof path!=='string'||!path)throw Error('文稿路径无效')
     // Validate the caller's path before coalescing aliases or accessing persisted drafts.
     const key=await this.target(root,path), slot=JSON.stringify([sid,root,key])
     const disk=await document(this.ctx,{sessionId:sid,expectedRoot:root,expectedKey:key,action:'read',path})
     if(this.opening.has(slot))return this.opening.get(slot)
-    const work=this.bindDocument(sid,root,path,key,disk.version)
+    const work=this.bindDocument(sid,root,path,key,disk.version,roots[0])
     this.opening.set(slot,work)
     try{return await work}finally{this.opening.delete(slot)}
   }
-  async bindDocument(sid,root,path,key,version){
+  async bindDocument(sid,root,path,key,version,anchor){
     // 0.4.0 can have an uncommitted recovery candidate for the same file.
     // Reuse that live slot (documentId omitted) instead of forking a clean disk copy.
     const prefix=this.documentPrefix(sid)
@@ -156,9 +158,9 @@ export class Manuscripts {
       if(b.key!==key)throw stale()
       return this.frame(b)
     }
-    if(await this.scope(sid)!==root)throw stale()
+    await this.scope(sid,root,anchor)
     const documentId=randomUUID(), record=this.recordKey(sid,documentId)
-    await this.table.put(record,{root,path,version,revision:randomUUID(),hidden:false})
+    await this.table.put(record,{root,anchor,path,version,revision:randomUUID(),hidden:false})
     const b=await this.load(sid,documentId)
     if(b.key!==key)throw stale()
     return this.frame(b)
@@ -196,11 +198,12 @@ export class Manuscripts {
     throw Error('请选择其他名称')
   }
   async blank(sid,a){
-    const root=await this.scope(sid)
+    const roots=await workspaceRoots(this.ctx,sid)
+    const {root}=location(roots,a.root)
     const automatic=a.name===undefined
     const path=await this.available(root,namedPath(a.folder??'',a.name??(a.locale==='en'?'Untitled':'未命名'),a.extension??'.md'),automatic)
     const id=randomUUID()
-    await this.table.put(this.recordKey(sid,id),{root,path,version:'',revision:randomUUID(),hidden:false,fresh:true,automatic,pristine:true})
+    await this.table.put(this.recordKey(sid,id),{root,anchor:roots[0],path,version:'',revision:randomUUID(),hidden:false,fresh:true,automatic,pristine:true})
     return this.frame(await this.load(sid,id))
   }
   async initial(b,proposed){
@@ -216,7 +219,7 @@ export class Manuscripts {
     try{saved=await this.createVerified(b,path,text)}
     catch(e){
       b.review=true
-      if(!b.unconfirmed)b.operation=undefined
+      if(!b.unconfirmed){b.operation=undefined;b.pendingRoot=undefined}
       await this.persist(b)
       throw e
     }
@@ -225,8 +228,8 @@ export class Manuscripts {
     b.key=await this.target(b.root,path)
   }
   async createVerified(b,path,text){
-    const data={sessionId:b.sid,path,signal:b.signal,expectedRoot:b.root}
-    if(await this.scope(b.sid)!==b.root)throw stale()
+    const data={sessionId:b.sid,path,signal:b.signal,anchor:b.anchor,expectedRoot:b.root}
+    await this.scope(b.sid,b.root,b.anchor)
     if(typeof path!=='string'||!/[.](md|txt)$/i.test(path)||path.split(/[\\/]/).includes('..')||
       !this.ctx.fs.contains(await this.ctx.fs.resolve(b.root),await this.ctx.fs.resolve(path,{cwd:b.root})))throw Error('文稿路径无效')
     data.expectedKey=await this.target(b.root,path)
@@ -250,6 +253,8 @@ export class Manuscripts {
     const parts=s.path.replaceAll('\\','/').split('/'),leaf=parts.pop()
     const ext=s.fresh&&a.extension?a.extension:leaf.match(/\.(md|txt)$/i)[0]
     const folder=parts.join('/')
+    const targetRoot=a.root===undefined?b.root:await this.scope(b.sid,a.root,b.anchor)
+    if(rename&&(targetRoot!==b.root||a.destination!==undefined))throw Error('仅支持同目录重命名')
     if(rename && (s.nativeConflict||b.review&&!s.fresh))throw Error('请先核对冲突')
     if(!rename&&s.fresh)throw Error('请先保存新稿')
     if(rename && s.dirty&&!s.fresh&&!await m.save())throw Error(m.snapshot().status)
@@ -260,7 +265,8 @@ export class Manuscripts {
     if(rename&&untitled(path))throw Error(namingPrompt)
     if(rename && path===s.path)return {}
     if(rename && path.toLowerCase()===s.path.toLowerCase())throw Error('请勿只修改字母大小写')
-    const dest=await this.available(b.root,path,!a.destination&&!rename&&a.name===undefined,b.record)
+    if(!rename)location(await workspaceRoots(this.ctx,b.sid),targetRoot,path)
+    const dest=await this.available(targetRoot,path,!a.destination&&!rename&&a.name===undefined,b.record)
     if(s.fresh){
       b.automatic=false
       m.set({path:dest,status:'尚未创建文件 · '+dest})
@@ -272,16 +278,17 @@ export class Manuscripts {
     this.locks.set(key,b)
     try{
       b.operation=a.action
-      const original=await document(this.ctx,{sessionId:b.sid,expectedRoot:b.root,expectedKey:b.key,action:'read',path:s.path})
+      const original=await document(this.ctx,{sessionId:b.sid,anchor:b.anchor,expectedRoot:b.root,expectedKey:b.key,action:'read',path:s.path})
       if((a.diskVersion!==undefined&&original.version!==a.diskVersion)||(original.version!==current.version&&!s.nativeConflict))throw stale()
       const raw=!rename&&s.dirty?s.bom+s.text.replace(/\n/g,s.eol):original.text
       b.intentHash=hash('sha256',raw)
+      b.pendingRoot=targetRoot
       await this.persist(b,dest)
       if(rename){
         const peers=[...this.active.values()].map(p=>p.book).filter(p=>p!==b&&p.key===key)
         if(peers.some(p=>p.root!==b.root || p.operations||p.pending.size||p.m.snapshot().dirty||p.m.snapshot().version!==current.version))
           throw Error('其他窗口尚未同步，请核对后再改名')
-        const saved=await renameFile(this.ctx,b.sid,s.path,dest,current.version,b.root,key,await this.target(b.root,dest))
+        const saved=await renameFile(this.ctx,b.sid,s.path,dest,current.version,b.root,key,await this.target(b.root,dest),b.anchor)
         b.previous=s.path
         b.key=await this.target(b.root,dest)
         m.set({...saved,path:dest,status:'已重命名',error:false})
@@ -296,9 +303,11 @@ export class Manuscripts {
           this.publish(peer)
         }
       }else{
-        await this.createVerified(b,dest,raw)
+        const target={sid:b.sid,signal:b.signal,root:targetRoot,anchor:b.anchor}
+        try{await this.createVerified(target,dest,raw)}
+        catch(e){b.unconfirmed=target.unconfirmed;throw e}
         b.unconfirmed=dest
-        const copy=await this.openDocument(b.sid,dest,b.root)
+        const copy=await this.openDocument(b.sid,dest,targetRoot)
         if(s.dirty){
           m.set({dirty:false,version:undefined,nativeConflict:false})
           if(await m.refresh()===false){m.set(s);throw Error('原稿待核对，副本已保存 '+dest)}
@@ -312,7 +321,7 @@ export class Manuscripts {
       throw e
     }finally{
       this.locks.delete(key)
-      if(!b.unconfirmed)b.operation=undefined
+      if(!b.unconfirmed){b.operation=undefined;b.pendingRoot=undefined}
     }
     return {}
   }
@@ -371,17 +380,28 @@ export class Manuscripts {
   }
   async routeOnce(sid,args,options){
     await this.admission(sid)
-    const routeRoot=await this.scope(sid)
-    options={...options,expectedRoot:routeRoot}
-    if(typeof args.path==='string'&&isAbsolute(args.path)&&['create','open','copy'].includes(args.action)){
-      const root=routeRoot
-      // Keep operational file_path absolute and public document names workspace-relative.
-      const local=relative(root,args.path).replaceAll('\\','/')
-      if(!local||isAbsolute(local)||local.split('/').includes('..'))throw Error('文稿必须位于当前工作区')
-      args={...args,path:local}
+    const roots=await workspaceRoots(this.ctx,sid)
+    const selecting=['create','open','copy'].includes(args.action)
+    if(!selecting&&args.root!==undefined)throw Error('当前操作沿用文稿所在工作区')
+    const {root:routeRoot,path}=selecting&&(args.path||args.root!==undefined)
+      ?location(roots,args.root,args.path):{root:roots[0],path:args.path}
+    const {action,text=action==='create'?'':undefined,document_id:specified}=args
+    // A removed directory may still have recoverable drafts in this session.
+    // Its former label must not become a new relative subfolder of the remaining root.
+    if((action==='create'||action==='copy')&&typeof path==='string'){
+      const parts=path.split(/[\\/]/).filter(p=>p&&p!=='.')
+      if(parts.length>1){
+        const prefix=this.documentPrefix(sid)
+        for(const [record,row] of this.table.entries()){
+          if(record!==sid&&!record.startsWith(prefix))continue
+          if(row.root&&!roots.includes(row.root)&&basename(row.root).toLowerCase()===parts[0].toLowerCase())
+            throw Error('文稿工作区目录已移除，请重新选择目标')
+        }
+      }
     }
-    const {action,path,text,document_id:specified}=args
+    args={...args,path,text}
     const {documents}=await this.request({sessionId:sid,action:'directory'})
+    for(const d of documents)d.root??=roots[0]
     const turn=this.turns.get(sid)
     if(turn?.switched&&action!=='state')throw Error('文稿已关闭或切换，请确认目标')
     const a=this.assignment(sid)
@@ -391,14 +411,15 @@ export class Manuscripts {
     const change=['undo','redo','copy','close','save'].includes(action)
     if(change&&targets.size&&id&&!targets.has(id))throw Error('请核对修改目标')
     if((change||action==='create')&&(unclear||readOnly))throw Error('请先确认文稿和修改意图')
-    const summary=documents.filter(d=>!d.hidden||d.id===id).map(({id,path,dirty,fresh})=>({document_id:id,path,dirty,fresh}))
-    const meta={active_document_id:target??null,
+    const summary=documents.filter(d=>!d.hidden||d.id===id).map(({id,root,path,dirty,fresh})=>({document_id:id,root,path,dirty,fresh}))
+    const meta={roots,active_document_id:target??null,
       ...(unclear&&{requires_clarification:true,notice:'无法确定修改哪篇。请直接在对话里用文件名和目录询问并结束本轮，不要继续调用工具。收到下一条消息后再处理。'}),
       documents:summary,references:a.quotes}
     if(action==='state'&&!id&&documents.length)return {success:true,...meta,status:'请确认目标文稿'}
     if(!id&&(change||action==='reveal')&&documents.length)throw Error('请先明确目标文稿')
     const load=id=>this.load(sid,this.documentId(id))
-    const run=(id,params)=>this.execute(sid,{...params,documentId:this.documentId(id)},options)
+    const run=(id,params)=>this.execute(sid,{...params,documentId:this.documentId(id)},
+      {...options,expectedRoot:documents.find(d=>d.id===id)?.root??roots[0]})
     const present=async(id,action)=>{
       const b=await load(id)
       if(action==='open')await this.execute(sid,{action:'snapshot',documentId:b.documentId},{client:true})
@@ -419,13 +440,13 @@ export class Manuscripts {
       const saved=await run(id,{action:'save',name:args.name,expected:a.revision})
       return {...saved,document_id:id}
     }
-    if(action==='create'&&typeof text!=='string'&&(!path||untitled(path)))return nameRequired()
+    if(action==='create'&&typeof text!=='string')throw Error('正文无效')
     if(action==='create'&&typeof text==='string'){
       const another=/再(?:帮我)?写(?:一|另)|另写|另一篇|另外写|另起|单独(?:新建|写)|新开|another (piece|article|story)|separate (piece|draft|file)/i.test(a.text)||
         (args.separate===true&&!a.pristine)
       if(id&&!another){
         const b=await load(id)
-        if(a.pristine||b.pristine){
+        if((a.pristine||b.pristine)&&b.root===routeRoot){
           if(a.id&&a.id!==id)throw Error('请确认起稿目标')
           if(b.m.snapshot().fresh&&b.automatic&&(!path||untitled(path)))return nameRequired()
           const r=await run(id,{action:'compose',text,path,expected:a.revision})
@@ -434,21 +455,22 @@ export class Manuscripts {
         }
       }
       if(!path||untitled(path))return nameRequired()
-      if(documents.length){
+      if(documents.length||roots.length>1){
         const r=await this.allocate(async()=>{
-          await this.createVerified({root:routeRoot,sid,signal:options.signal},path,text)
+          await this.createVerified({root:routeRoot,anchor:roots[0],sid,signal:options.signal},path,text)
           return this.openDocument(sid,path,routeRoot)
         })
         return present(r.documentId??'legacy',action)
       }
     }
-    if(action==='open'&&documents.length){
+    if(action==='open'&&(documents.length||roots.length>1)){
       const r=await this.openDocument(sid,path,routeRoot)
       return present(r.documentId??'legacy',action)
     }
+    if(action==='copy'&&!id&&roots.length>1)throw Error('请明确副本来源文稿')
     if(action==='copy'&&id){
       if(!path)throw Error('请提供副本名称')
-      const r=await run(id,{action:'duplicate',destination:path})
+      const r=await run(id,{action:'duplicate',destination:path,root:routeRoot})
       return present(r.copyId,action)
     }
     const result=await run(id,args)
@@ -471,15 +493,14 @@ export class Manuscripts {
     const {documents}=await this.request({sessionId:sid,action:'directory'})
     if(!documents.length)return
     const {target:id,targets,sources,unclear,readOnly}=resolveAssignment(documents,a)
-    const root=await this.scope(sid)
     const multi=documents.filter(d=>!d.hidden).length>1
     for(const file of files){
       const matching=[]
       let oldName=false
       for(const d of documents){
         const row=this.table.get(this.recordKey(sid,this.documentId(d.id)))
-        if(row.previous&&await this.target(root,row.previous)===file)oldName=true
-        if(await this.target(root,d.path)===file)matching.push(d)
+        if(row.previous&&await this.target(row.root,row.previous)===file)oldName=true
+        if(await this.target(row.root,d.path)===file)matching.push(d)
       }
       if(oldName&&!matching.some(d=>d.id===id))throw Error('文件名已变化，旧请求未写入。请用 state 核对同一 document_id 的新 file_path，重新读取并继续本次修改。')
       if(!matching.length)continue
@@ -538,9 +559,9 @@ export class Manuscripts {
   active=new Map()
   constructor(ctx,table,cacheDir=tmpdir()){this.ctx=ctx;this.table=table;this.cacheDir=cacheDir}
   has(sid){return this.books.has(sid)||!!this.table.get(sid)}
-  async scope(sid){
+  async scope(sid,root,anchor){
     if(this.closed || typeof sid!=='string'||!sid)throw Error('会话不可用')
-    return workspaceRoot(this.ctx,sid)
+    return workspaceRoot(this.ctx,sid,root,undefined,anchor)
   }
   // Release quiet sessions without dropping live input, a turn or an in-flight operation.
   idle(b){
@@ -583,8 +604,9 @@ export class Manuscripts {
     this.books.delete(b.record)
   }
   async load(sid,documentId){
-    const root=await this.scope(sid)
     const record=this.recordKey(sid,documentId)
+    const row=this.table.get(record)
+    const root=await this.scope(sid,row?.root,row?.anchor??row?.root)
     if(!this.books.has(record)){
       const init=this.initialize(sid,root,record,documentId)
       this.books.set(record,init)
@@ -592,19 +614,21 @@ export class Manuscripts {
     }
     const b=await this.books.get(record)
     this.idle(b)
-    if(b.root!==root)throw Error('工作区已切换')
+    if(b.root!==root||b.anchor!==(row?.anchor??root))throw Error('工作区已切换')
     return b
   }
   async initialize(sid,root,record,documentId){
     let row=this.table.get(record)
     if(documentId && !row)throw Error('文稿不属于当前会话')
     if(row && row.root!==root)throw Error('原稿工作区已变更')
+    const anchor=row?.anchor??root
     if(row?.pending&&row.intentHash&&['initial','rename','duplicate'].includes(row.operation)){
       // Never replay a destructive step after interruption. Rebind only with
       // matching bytes and a confirmed missing source for completed renames.
       const read=path=>document(this.ctx,{sessionId:sid,expectedRoot:root,action:'read',path}).catch(()=>null)
-      const destination=await read(row.pending)
-      await workspaceRoot(this.ctx,sid,root)
+      const pendingRoot=row.pendingRoot??root
+      const destination=pendingRoot===root?await read(row.pending):null
+      await this.scope(sid,root,anchor)
       const absent=async path=>{
         const file=await this.ctx.fs.resolve(path,{cwd:root})
         return this.ctx.fs.stat(file).then(()=>false,e=>e.code==='FS_NOT_FOUND')
@@ -615,15 +639,15 @@ export class Manuscripts {
           previous:row.operation==='rename'?row.path:row.previous,pristine:false,
           operation:undefined,pending:undefined,draft:undefined,intentHash:undefined,intentId:undefined}
         await this.table.put(record,row)
-      }else if(!destination&&await absent(row.pending)){
+      }else if(pendingRoot===root&&!destination&&await absent(row.pending)){
         row={...row,pending:undefined,operation:undefined}
         await this.table.put(record,row)
       }
     }
-    const b={sid,root,record,documentId,operations:0,revision:row?.revision??randomUUID(),generation:randomUUID(),seq:0,
+    const b={sid,root,anchor,pendingRoot:row?.pendingRoot,record,documentId,operations:0,revision:row?.revision??randomUUID(),generation:randomUUID(),seq:0,
       views:new Map(),waiters:new Set(),pending:new Set(),receipts:new Map(),tail:Promise.resolve(),hidden:!!row?.hidden}
     b.m=createEditor(sid,{crypto,setTimeout,clearTimeout,host:true,request:async data=>{
-      if(await this.scope(sid)!==root)throw Error('工作区已切换')
+      await this.scope(sid,root,anchor)
       const write=['create','save'].includes(data.action)
       const key=write && await this.target(root,data.path)
       if(write){
@@ -636,7 +660,7 @@ export class Manuscripts {
       }
       try{
         if(write)this.checkTarget(b,key)
-        const result=await document(this.ctx,{...data,signal:b.signal,expectedRoot:root,
+        const result=await document(this.ctx,{...data,signal:b.signal,anchor,expectedRoot:root,
           expectedKey:write?key:data.path===b.m.snapshot().path?b.key:undefined})
         if(write){
           const disk=await document(this.ctx,{sessionId:sid,expectedRoot:root,expectedKey:key,action:'read',path:data.path})
@@ -694,7 +718,7 @@ export class Manuscripts {
   }
   async persist(b,pending=b.unconfirmed){
     const s=b.m.snapshot()
-    await this.table.put(b.record,{root:b.root,path:s.path,version:s.version??'',revision:b.revision,
+    await this.table.put(b.record,{root:b.root,anchor:b.anchor,pendingRoot:pending?b.pendingRoot:undefined,path:s.path,version:s.version??'',revision:b.revision,
       hidden:b.hidden,fresh:!!s.fresh,pristine:b.pristine,automatic:b.automatic,previous:b.previous,operation:b.operation,...(pending&&{intentId:b.intentId,intentHash:b.intentHash}),...(s.dirty && {draft:s.text}),...(pending && {pending})})
   }
   publish(b){
@@ -725,6 +749,7 @@ export class Manuscripts {
     const {selected,mark,source,drafts,recoveryConflict,...state}=b.m.snapshot()
     state.review=!!b.review
     state.pendingPath=b.unconfirmed
+    if(b.unconfirmed&&b.pendingRoot!==b.root)state.pendingRoot=b.pendingRoot
     state.pristine=b.pristine
     return {documentId:b.documentId,instance:this.instance,seq:b.seq,revision:b.revision,generation:b.generation,state,hidden:b.hidden}
   }
@@ -739,7 +764,7 @@ export class Manuscripts {
       let seq=-1
       while(!signal.aborted && !this.closed && b.views.get(owner)===v){
         if(seq!==b.seq){
-          if(await this.scope(sessionId)!==b.root)break
+          await this.scope(sessionId,b.root,b.anchor)
           seq=b.seq
           const resume=b.resume===b.m.epoch() && !b.hidden
           delete b.resume
@@ -783,9 +808,9 @@ export class Manuscripts {
       return {}
     }
     if(action==='changes'){
-      const root=await this.scope(sid),changes=[]
+      const roots=await workspaceRoots(this.ctx,sid),changes=[]
       for(const {book:b} of this.active.values()){
-        if(b.sid!==sid||b.root!==root)continue
+        if(b.sid!==sid||b.anchor!==roots[0]||!roots.includes(b.root))continue
         const {history,cursor}=b.m.historyState()
         history.forEach(({turnId,writes},i)=>{
           if(!turnId?.startsWith(sid+':'))return
@@ -794,7 +819,14 @@ export class Manuscripts {
       }
       return {changes}
     }
-    if(action==='catalog')return document(this.ctx,{sessionId:sid,action})
+    if(action==='roots')return {roots:await workspaceRoots(this.ctx,sid)}
+    if(action==='catalog'){
+      const roots=await workspaceRoots(this.ctx,sid)
+      const root=a.root===undefined?roots[0]:location(roots,a.root).root
+      const data=await document(this.ctx,{sessionId:sid,action,expectedRoot:root,anchor:roots[0]})
+      await this.scope(sid,root,roots[0])
+      return {...data,roots,root}
+    }
     if(action==='newDraft'||action==='rescue'){
       const key=JSON.stringify([action,sid,owner,a.id])
       if(a.id&&this.toolCalls.has(key))return this.toolCalls.get(key)
@@ -804,7 +836,7 @@ export class Manuscripts {
         const s=b.m.snapshot()
         if(!s.path||typeof a.text!=='string'||s.path!==a.path)throw Error('请重新选择暂存')
         const path=await this.available(b.root,s.path.replace(/(\.[^.]+)$/,'-恢复-'+Date.now()+'$1'),true)
-        await this.createVerified({sid,root:b.root},path,s.bom+a.text.replace(/\n/g,s.eol))
+        await this.createVerified({sid,root:b.root,anchor:b.anchor},path,s.bom+a.text.replace(/\n/g,s.eol))
         const copy=await this.openDocument(sid,path,b.root)
         return {documentId:copy.documentId,path}
       })
@@ -813,18 +845,22 @@ export class Manuscripts {
       return created
     }
     if(action==='directory'){
-      const root=await this.scope(sid),prefix=this.documentPrefix(sid)
+      const roots=await workspaceRoots(this.ctx,sid),prefix=this.documentPrefix(sid)
       const documents=[]
       for(const record of this.table.keys()){
         if(record!==sid&&!record.startsWith(prefix))continue
         const row=this.table.get(record)
-        if(row.root!==root||!row.path)continue
-        documents.push({id:record===sid?'legacy':record.slice(prefix.length),path:row.path,
+        if((row.anchor??row.root)!==roots[0]||!roots.includes(row.root)||!row.path)continue
+        documents.push({...(roots.length>1&&{root:row.root}),id:record===sid?'legacy':record.slice(prefix.length),path:row.path,
           fresh:!!row.fresh,hidden:row.hidden,dirty:row.draft!==undefined,pending:row.pending,...(row.fresh&&row.draft&&{preview:row.draft.slice(0,80)})})
       }
       return {documents}
     }
-    if(action==='openDocument')return this.openDocument(sid,a.path)
+    if(action==='openDocument')return this.openDocument(sid,a.path,a.root)
+    // Text from a bound live editor can still be journalled after its directory
+    // disappears. This path cannot read, create, replace or redirect a file.
+    if(action==='edit'&&this.books.has(this.recordKey(sid,a.documentId)))
+      return this.execute(sid,a,{client:true,id:a.id,journal:true})
     const b=await this.load(sid,a.documentId),v=b.views.get(owner)
     if(action==='quotation'){
       const text=b.m.snapshot().text
@@ -834,8 +870,8 @@ export class Manuscripts {
       while(quotes.size>24)quotes.delete(quotes.keys().next().value)
       return {}
     }
-    if(action==='disk' && a.path===b.m.snapshot().path)return document(this.ctx,{sessionId:sid,expectedRoot:b.root,expectedKey:b.key,action:'read',path:a.path})
-    if(action==='list')return document(this.ctx,{sessionId:sid,expectedRoot:b.root,action})
+    if(action==='disk' && a.path===b.m.snapshot().path)return document(this.ctx,{sessionId:sid,anchor:b.anchor,expectedRoot:b.root,expectedKey:b.key,action:'read',path:a.path})
+    if(action==='list')return document(this.ctx,{sessionId:sid,anchor:b.anchor,expectedRoot:b.root,action})
     if(action==='view'){
       if(v && revision===b.revision){
         const r=a.selection
@@ -863,8 +899,12 @@ export class Manuscripts {
   }
   async execute(sid,args,options={}){
     const {action,owner}=args
+    if(options.client&&['create','open','copy'].includes(action)){
+      const roots=await workspaceRoots(this.ctx,sid)
+      if(roots.length>1||args.root!==undefined)throw Error('请通过文稿选择页明确工作区目录')
+    }
     if(args.documentId!==undefined && ['create','open','copy'].includes(action))throw Error('已绑定的文稿不能替换目标')
-    const b=await this.load(sid,args.documentId)
+    const b=options.journal?await this.books.get(this.recordKey(sid,args.documentId)):await this.load(sid,args.documentId)
     if(options.expectedRoot!==undefined && b.root!==options.expectedRoot)throw stale()
     const id=options.id && JSON.stringify([options.client?owner:'tool',options.id])
     if(id && b.receipts.has(id))return b.receipts.get(id)
@@ -873,7 +913,8 @@ export class Manuscripts {
     if(!options.client && !['nativeEnd','state'].includes(action))await this.waitInput(b,options.signal)
     if(id && b.receipts.has(id))return b.receipts.get(id)
     const work=serial(b,async()=>{
-      if(this.closed || await this.scope(sid)!==b.root)throw Error('工作区不可用')
+      if(!options.journal)await this.scope(sid,b.root,b.anchor)
+      else if(this.closed||this.books.get(b.record)===undefined||!args.revision)throw stale()
       options.signal?.throwIfAborted()
       if(action!=='nativeEnd' && epoch!==b.m.epoch())throw stale()
       b.signal=options.signal
@@ -916,6 +957,7 @@ export class Manuscripts {
     if(!b.documentId && !client && turn?.switched && !['nativeEnd','state'].includes(action))throw Error('文稿已关闭或切换，请重新核对目标')
     if(b.unconfirmed&&b.operation&&['save','nativeBegin','compose','undo','redo'].includes(action))throw Error('请先核对 '+s.path+' 和 '+b.unconfirmed)
     if(a.foreign && (s.dirty || b.pending.size))throw Error(blocked)
+    if(client&&a.root!==undefined&&action!=='duplicate'&&a.root!==b.root)throw stale()
     if(client && a.path && ['copy','create','open'].includes(action) && typeof a.path!=='string')throw Error('文稿路径无效')
     if(action==='snapshot'){
       if(!s.nativeConflict&&!b.unconfirmed)await m.refresh()
@@ -953,7 +995,7 @@ export class Manuscripts {
     if(action==='acknowledge'){
       if(!b.unconfirmed||a.destination!==b.unconfirmed)throw stale()
       if(!s.fresh){
-        const current=await document(this.ctx,{sessionId:b.sid,expectedRoot:b.root,expectedKey:b.key,action:'read',path:s.path})
+        const current=await document(this.ctx,{sessionId:b.sid,anchor:b.anchor,expectedRoot:b.root,expectedKey:b.key,action:'read',path:s.path})
         if(current.version!==s.version)throw Error('原稿已变化，请先重新核对')
       }
       b.operation=undefined
@@ -965,7 +1007,7 @@ export class Manuscripts {
           (a.expected && b.revision!==a.expected))throw Error('起稿前文稿已变化，请确认续写还是另写')
       if(typeof a.text!=='string'||Buffer.byteLength(a.text)>1048576||a.text.includes('\0'))throw Error('请核对正文')
       if(!s.fresh){
-        const disk=await document(this.ctx,{sessionId:b.sid,expectedRoot:b.root,expectedKey:b.key,action:'read',path:s.path})
+        const disk=await document(this.ctx,{sessionId:b.sid,anchor:b.anchor,expectedRoot:b.root,expectedKey:b.key,action:'read',path:s.path})
         if(disk.version!==s.version||disk.text)throw stale()
       }
       const normalized=a.text.replace(/^\uFEFF/,'').replace(/\r\n?/g,'\n')
@@ -990,7 +1032,7 @@ export class Manuscripts {
       b.pending.delete(owner)
     }else if(action==='resolve'){
       if(typeof a.text!=='string'||Buffer.byteLength(a.text)>1048576||a.text.includes('\0'))throw Error('草稿无效')
-      const disk=await document(this.ctx,{sessionId:b.sid,expectedRoot:b.root,expectedKey:b.key,action:'read',path:s.path})
+      const disk=await document(this.ctx,{sessionId:b.sid,anchor:b.anchor,expectedRoot:b.root,expectedKey:b.key,action:'read',path:s.path})
       if(a.version!==disk.version)throw stale()
       m.set({dirty:false,nativeConflict:false,version:undefined})
       if(!await m.refresh()||m.snapshot().version!==a.version){

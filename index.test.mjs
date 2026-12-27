@@ -45,7 +45,7 @@ test('apply 常驻注册唯一的 writing_editor、写作提示与视图上下�
   assert.equal(tool.host, 'independent')
   assert.deepEqual(tool.parameters.action.enum, ['open', 'create', 'copy', 'save', 'state', 'reveal', 'undo', 'redo', 'close'])
   assert.equal(tool.parameters.action.required, true)
-  assert.deepEqual(Object.keys(tool.parameters).sort(), ['action', 'document_id', 'mode', 'name', 'occurrence', 'paragraph', 'path', 'query', 'separate', 'target', 'text'])
+  assert.deepEqual(Object.keys(tool.parameters).sort(), ['action', 'document_id', 'mode', 'name', 'occurrence', 'paragraph', 'path', 'query', 'root', 'separate', 'target', 'text'])
   assert.match(tool.description, /without overwriting/)
   assert.match(tool.description, /one turn of AI edits/)
   assert.match(tool.description, /file_path/)

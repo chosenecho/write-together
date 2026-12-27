@@ -1,7 +1,7 @@
 // Coordinate the session manuscript even when there is no mounted view. Leave tool arguments, permissions and results to Harness.
-import {workspaceRoot} from './files.mjs'
+import {workspaceRoot,workspaceRoots,writePolicy} from './files.mjs'
 import {randomUUID} from 'node:crypto'
-import {basename,matchesGlob,relative,resolve} from 'node:path'
+import {basename,dirname,isAbsolute,matchesGlob,relative,resolve} from 'node:path'
 
 // DSH reports these refusals before publishing a file. Never infer a retry from error text.
 const refused=new Set(['FS_STALE_VERSION','FS_EDIT_NOT_FOUND','FS_PATCH_MISMATCH','FS_AMBIGUOUS_EDIT','FS_NOT_OBSERVED'])
@@ -75,8 +75,7 @@ export function nativeBridge(ctx,request,active,onFailure=()=>{},guard) {
     // Capture the open DSH turn before any await. Appended messages share its start sequence.
     const start=ctx.agents?.turnBoundaryOf(session).openTurnStartSeq
     const turnId=Number.isSafeInteger(start) && start>=0 ? sid+':'+start : undefined
-    const workspace=await workspaceRoot(ctx,sid,undefined,exec.signal)
-    if(peers.some(p=>p.book?.root!==undefined && p.book.root!==workspace))throw Error('文稿工作区已切换')
+    const roots=await workspaceRoots(ctx,sid,exec.signal),workspace=roots[0]
     const cwd=exec.name==='str_replace_editor'?undefined:ctx.workingDirectory?await ctx.workingDirectory.ensure(exec.agent,exec.signal):workspace
     const files=new Map(),resolvedPaths=new Map()
     for(const path of names){
@@ -84,10 +83,20 @@ export function nativeBridge(ctx,request,active,onFailure=()=>{},guard) {
       files.set(key(target),target)
       resolvedPaths.set(path,key(target))
     }
+    // Native tools resolve relative names against their own cwd. An ambiguous
+    // operand must not accidentally edit a namesake in the starting directory.
+    const reading=shell||exec.name==='grep'||exec.name==='read'||(exec.name==='str_replace_editor' && a.command==='view')
+    if(!reading&&roots.length>1&&names.some(path=>!isAbsolute(path)&&peers.some(p=>
+      basename(p.path).toLowerCase()===basename(path).toLowerCase())))throw Error('请使用文稿的绝对 file_path')
     if(guard&&!shell&&!['grep','read'].includes(exec.name)&&!(exec.name==='str_replace_editor'&&a.command==='view'))await guard(sid,files.keys())
     const matches=[]
     for(const pane of peers){
-      const target=await ctx.fs.resolve(pane.path,{cwd:workspace,signal:exec.signal})
+      const root=pane.book?.root??workspace
+      if(!roots.includes(root)||pane.book?.anchor&&pane.book.anchor!==workspace){
+        if(files.has(pane.book?.key))throw Error('文稿工作区已切换')
+        continue
+      }
+      const target=await ctx.fs.resolve(pane.path,{cwd:root,signal:exec.signal})
       const file=key(target)
       const hit=shell ? mentionsFile(a,cwd,ctx.fs.processPath(target))
         : files.has(file) || (exec.name==='grep' && searches(ctx,files.values().next().value,target,a.include))
@@ -100,7 +109,7 @@ export function nativeBridge(ctx,request,active,onFailure=()=>{},guard) {
     // A foreign tool never saves that session's draft or acquires its AI history.
     for(const pane of others){
       const {key:file,root}=pane.book
-      if(root!==workspace || matches.some(p=>p.file===file))continue
+      if(!roots.includes(root) || matches.some(p=>p.file===file))continue
       if(!files.has(file) && !shell && exec.name!=='grep')continue
       const target=files.get(file)??await ctx.fs.resolve(pane.path,{cwd:root,signal:exec.signal})
       if(key(target)!==file)continue
@@ -109,6 +118,10 @@ export function nativeBridge(ctx,request,active,onFailure=()=>{},guard) {
       matches.push({...pane,file,target,foreign:true})
     }
     if(!matches.length)return next()
+    if(exec.name==='apply_patch'&&/^[*]{3} Move to:/m.test(a.input)){
+      const folders=new Set([...files.values()].map(file=>dirname(ctx.fs.processPath(file))))
+      if(folders.size>1)throw Error('请在文稿所在目录重命名，跨目录请另存副本')
+    }
     const guarded=matches.some(p=>p.book)
     if(exec.name==='write' && typeof a.content==='string' && Buffer.byteLength(a.content)>1024*1024)
       throw Error('文稿不能超过 1 MiB，未写入')
@@ -118,7 +131,6 @@ export function nativeBridge(ctx,request,active,onFailure=()=>{},guard) {
     if([...batch.keys()].some(file=>locks.has(file)))throw Error('文稿正在执行文件操作，停止并报告')
     for(const file of batch.keys())locks.add(file)
     const id=randomUUID(),token=exec.token??exec
-    const reading=shell||exec.name==='grep'||exec.name==='read'||(exec.name==='str_replace_editor' && a.command==='view')
     const begun=[]
     async function end(error,stale=false){
       const started=begun.splice(0),failures=[]
@@ -154,7 +166,11 @@ export function nativeBridge(ctx,request,active,onFailure=()=>{},guard) {
           break
         }
       }
-      await workspaceRoot(ctx,sid,workspace,exec.signal)
+      for(const pane of matches){
+        const root=pane.book?.root??workspace
+        await workspaceRoot(ctx,sid,root,exec.signal,workspace)
+        if(!reading)writePolicy(ctx,sid,root,workspace)
+      }
       // A path alias can change while the editor flushes its pending input.
       for(const path of names){
         const target=await ctx.fs.resolve(path,{cwd,signal:exec.signal})

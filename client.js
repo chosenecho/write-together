@@ -431,10 +431,10 @@ export function createClient(require, makeEditor=createEditor, window=globalThis
 .kw-recovery button{border:1px solid var(--dsw-alias-border-l2);padding:4px 9px}
 `),
       s.path&&h(Toolbar,{m,s,page}),
-      page&&s.path&&h('small',{className:'kw-location',title:s.path},s.path),
+      page&&s.path&&h('small',{className:'kw-location',title:s.filePath||s.path},s.fresh?s.workspaceId+'/'+s.path:s.filePath||s.path),
       page?.error&&!page.modal&&!s.error&&h('div',{role:'alert'},message(page.error)),
-      page&&s.pendingPath&&(s.fresh||s.path!==s.pendingPath)&&h('div',{role:'alert',className:'kw-recovery'},
-        h('span',null,t('checkFiles',{files:[...new Set([s.path,s.pendingPath])].join(' · ')})),
+      page&&s.pendingPath&&(s.fresh||s.pendingRoot||s.path!==s.pendingPath)&&h('div',{role:'alert',className:'kw-recovery'},
+        h('span',null,t('checkFiles',{files:[...new Set([s.path,s.pendingRoot?s.pendingRoot+'/'+s.pendingPath:s.pendingPath])].join(' · ')})),
         h(Button,{disabled:page.busy,onClick:()=>page.choose(s.pendingPath)},t('viewTarget')),
         h(Button,{disabled:page.busy,onClick:()=>page.act('acknowledge',{destination:s.pendingPath})},t('keep'))),
       page?s.path&&(s.recoveryConflict||s.nativeConflict||s.review&&!s.fresh&&s.dirty)&&h(Recovery,{page,m,s}):s.path&&(s.recoveryConflict||s.nativeConflict)&&h('div',{
@@ -595,12 +595,15 @@ export function createClient(require, makeEditor=createEditor, window=globalThis
         m.rpc('directory').then(r=>{if(live)setInfo(r.documents.find(d=>d.id===id))}).catch(()=>{})
         return ()=>{live=false}
       },[sid,id,state.path])
-      const {path,dirty,error}=state.path?state:info??state
+      const data=state.path?state:info??state
+      const {dirty,error}=data
+      const full=entry=>entry?.path&&[entry.workspaceId||entry.root,entry.path].filter(Boolean).join('/').replaceAll('\\','/')
+      const path=full(data)
       const title=useRef(null)
       const parts=path?.split(/[\\/]/)??[]
       const siblings=tabs(sid).filter(other=>other.id!==tab.id).map(other=>{
         const key=bindings.get(label(sid,other))
-        return key&&editors.get(bookKey(sid,key==='legacy'?undefined:key))?.snapshot().path?.replaceAll('\\','/')
+        return key&&full(editors.get(bookKey(sid,key==='legacy'?undefined:key))?.snapshot())
       }).filter(Boolean)
       let n=1
       while(n<parts.length&&siblings.some(name=>name.split('/').slice(-n).join('/')===parts.slice(-n).join('/')))n++
@@ -618,7 +621,35 @@ export function createClient(require, makeEditor=createEditor, window=globalThis
       return h('span',{ref:title,'data-content':tab.contentId,'data-writing-title':id,'aria-label':id&&path?[path,error?t('failed'):dirty?t('dirty'):''].join(' '):t('writing'),title:id?path:t('writing')},id&&path?
         (error?'⚠ ':dirty?'● ':'')+(short.length>38?short.slice(0,12)+'…'+short.slice(-25):short):t('writing'))
     }
+    // Keep the distinguishing part visible even when the full path is clipped.
+    function folderLabel(roots, value) {
+      const parts = dir => dir.split(/[\\/]/).filter(Boolean)
+      const names = parts(value)
+      for (let i = 1; i <= names.length; i++) {
+        const tail = names.slice(-i).join('/')
+        if (!roots.some(dir => dir !== value && parts(dir).slice(-i).join('/') === tail))
+          return tail === value ? value : tail + '  ·  ' + value
+      }
+      return value
+    }
+    function RootChoice({roots,value,choose,disabled}){
+      if(!(roots?.length>1))return null
+      return h('label',{style:{display:'grid',gap:5,minWidth:0}},t('workspaceFolder'),
+        h('select',{value,disabled,title:value,onChange:e=>choose(e.target.value),
+          style:{width:'100%',padding:6,color:'inherit',background:'var(--dsw-alias-bg-layer-1)'}},
+          roots.map(root=>h('option',{key:root,value:root,title:root},folderLabel(roots,root)))))
+    }
+    function Destination({page,choice}){
+      const [root,choose]=useState(choice.root)
+      const label=t(choice.kind)
+      return h(Modal,{open:true,title:label,closeLabel:t('close'),onClose:()=>page.options(null),
+        footer:h('div',{style:row},h(Button,{disabled:page.busy,onClick:()=>page.options(null)},t('cancel')),
+          h(Button,{...primary,disabled:page.busy,onClick:()=>page.act(choice.kind,{...choice.opts,root})},label))},
+        h(RootChoice,{roots:choice.roots,value:root,choose,disabled:page.busy}),
+        page.error&&h('div',{role:'alert'},message(page.error)))
+    }
     function Picker({page,m}){
+      const [directory,choose]=useState(undefined)
       const [query,search]=useState(''),[catalog,set]=useState(null),[version,reload]=useState(0)
       const [cursor,move]=useState(0),[limit,more]=useState(80)
       const searchBox=useRef(null),selectedPath=useRef(null)
@@ -627,12 +658,12 @@ export function createClient(require, makeEditor=createEditor, window=globalThis
       const origin=useSyncExternalStore(m.subscribe,m.snapshot)
       useEffect(()=>{
         let live=true
-        Promise.all([m.rpc('catalog'),m.rpc('directory')]).then(([data,{documents}])=>{
+        Promise.all([m.rpc('catalog',{root:directory}),m.rpc('directory')]).then(([data,{documents}])=>{
           if(live)set({...data,documents})
         },()=>{if(live)set(false)})
         return ()=>{live=false}
-      },[version])
-      const docs=catalog?.documents??[]
+      },[version,directory])
+      const docs=(catalog?.documents??[]).filter(d=>!d.root||d.root===catalog.root)
       const paths=catalog?.paths??[]
       const items=paths.map(path=>({path,id:docs.find(d=>!d.fresh&&d.path===path)?.id}))
       items.push(...docs.filter(d=>d.fresh&&d.dirty||d.pending&&!paths.includes(d.path)).map(d=>({...d,recovery:true})))
@@ -650,11 +681,11 @@ export function createClient(require, makeEditor=createEditor, window=globalThis
       useLayoutEffect(()=>{
         searchBox.current?.parentNode?.querySelector('[data-current=true]')?.scrollIntoView({block:'nearest'})
       },[index,catalog,query])
-      const refresh=()=>{selectedPath.current=shown[index]?.path;reload(version+1);searchBox.current.focus();page.clearError();setFailed('')}
+      const refresh=()=>{if(catalog===false)choose(undefined);selectedPath.current=shown[index]?.path;reload(version+1);searchBox.current.focus();page.clearError();setFailed('')}
       const select=d=>{
         if(!d||page.busy)return
         move(shown.indexOf(d));setFailed(d.path);searchBox.current.focus()
-        page.choose(d.path,d.recovery?d.id:undefined)
+        page.choose(d.path,d.recovery?d.id:undefined,catalog.root)
       }
       const button=(name,fn,extra={})=>h(Button,{type:'button',onClick:fn,...extra},name)
       const filter=q=>{page.clearError();setFailed('');search(q);move(0);more(80);searchBox.current.focus()}
@@ -678,7 +709,10 @@ export function createClient(require, makeEditor=createEditor, window=globalThis
           .kw-library button span{overflow-wrap:anywhere;white-space:normal}
         `),
         h('div',{style:row},page.id&&button(t('back',{name:origin.path}),page.back),
-          h('div',{style:{marginLeft:'auto'}},button(t('create'),()=>page.act('create'),{...primary,disabled:page.busy||catalog===false}))),
+          h('div',{style:{marginLeft:'auto'}},button(t('create'),()=>page.act('create',{root:catalog.root}),{...primary,disabled:page.busy||!catalog}))),
+        h(RootChoice,{roots:catalog?.roots,value:catalog?.root,disabled:page.busy,choose:root=>{
+          set(null);choose(root);filter('');page.clearError()
+        }}),
         page.id&&origin.error&&h('small',{role:'alert'},message(origin.status)),
         h('div',{style:{...row,justifyContent:'space-between'}},h('h2',null,t('library')),button(t('refresh'),refresh)),
         h('input',{ref:searchBox,'aria-controls':listId,'aria-activedescendant':index>=0?listId+'-'+index:undefined,'aria-label':t('search'),placeholder:t('filter'),value:query,autoFocus:true,onChange:e=>filter(e.target.value),
@@ -806,6 +840,15 @@ export function createClient(require, makeEditor=createEditor, window=globalThis
         try{
           let target
           const before=m.snapshot()
+          if((kind==='copy'||kind==='create')&&opts.root===undefined){
+            const {roots}=await m.rpc('roots')
+            if(!current())return
+            if(roots.length>1){
+              options({kind,opts,roots,root:roots.includes(before.workspaceId)?before.workspaceId:roots[0]})
+              return
+            }
+            opts={...opts,root:roots[0]}
+          }
           if(opts.initial){
             const now=opts.diskVersion!==undefined?await m.rpc('disk',{path:before.path}):null
             if(now&&now.version!==opts.diskVersion){opts.onChanged(now);return}
@@ -822,8 +865,8 @@ export function createClient(require, makeEditor=createEditor, window=globalThis
           else if(kind==='overwrite'){
             if(!await m.confirmSave())throw Error(m.snapshot().status)
           }
-          else if(kind==='readPath')target=opts.id??(await m.rpc('openDocument',{path:opts.path})).documentId??'legacy'
-          else if(kind==='create')target=(await m.rpc('newDraft',{locale:lang()})).documentId
+          else if(kind==='readPath')target=opts.id??(await m.rpc('openDocument',{path:opts.path,root:opts.root})).documentId??'legacy'
+          else if(kind==='create')target=(await m.rpc('newDraft',{locale:lang(),root:opts.root})).documentId
           else if(kind==='rescue'||kind==='rescueCurrent'){
             const {recoveryConflict:stash,text,path}=m.snapshot()
             const copy=await m.rpc('rescue',{path,text:kind==='rescue'?stash.text:text})
@@ -835,7 +878,7 @@ export function createClient(require, makeEditor=createEditor, window=globalThis
           else if(kind==='rename'||kind==='name'){
             const extension=m.snapshot().fresh?opts.name.match(/\.(md|txt)$/i)?.[0]:undefined
             await m.file('rename',{...opts,extension})
-          }else if(kind==='copy')target=(await m.file('duplicate',{locale:lang(),diskVersion:opts.diskVersion})).copyId
+          }else if(kind==='copy')target=(await m.file('duplicate',{locale:lang(),root:opts.root,diskVersion:opts.diskVersion})).copyId
           if(!current())return
           options(null)
           if(target){
@@ -875,7 +918,7 @@ export function createClient(require, makeEditor=createEditor, window=globalThis
         requestAnimationFrame(()=>props.inputActions.focus?.())
         return true
       }}
-      const page={id,sid,uid:tab.contentId,save,clearError:()=>fail(''),act,options,error,modal,busy,back,pick:pickPage,choose:(path,id)=>act('readPath',{path,id})}
+      const page={id,sid,uid:tab.contentId,save,clearError:()=>fail(''),act,options,error,modal,busy,back,pick:pickPage,choose:(path,id,root)=>act('readPath',{path,id,root})}
       return h('div',{ref:container,onKeyDownCapture:e=>{
         if(id&&!picking&&!modal&&(e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='s'&&!e.altKey&&!e.shiftKey){
           e.preventDefault();e.stopPropagation();if(!e.nativeEvent.isComposing)save()
@@ -883,7 +926,7 @@ export function createClient(require, makeEditor=createEditor, window=globalThis
       },onFocusCapture:()=>focus(sid,id),onPointerDownCapture:()=>focus(sid,id),'data-writing':id,style:{height:'100%'}},
         id&&h('div',{hidden:picking,style:{height:'100%'}},h(Body,{...props,inputActions,key:id,m,page})),
         (!id||picking)&&h(Picker,{page,m}),
-        modal&&h(['compare','discard','overwrite'].includes(modal)?SafetyDialog:NameDialog,{page,m,kind:modal}))
+        modal&&typeof modal==='object'?h(Destination,{page,choice:modal}):modal&&h(['compare','discard','overwrite'].includes(modal)?SafetyDialog:NameDialog,{page,m,kind:modal}))
     }
     function slot(name,attrs,component) {
       ctx.effect(()=>ctx.slots.inject(name,()=>ctx.slots.register({name,...attrs},component)))
