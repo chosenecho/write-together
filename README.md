@@ -4,7 +4,7 @@
 
 在 DeepSeek Harness 里，选中一段让 AI 润色，自己接着写，还能单独撤销 AI 的修改。
 
-[一起试试](https://github.com/ChosenEcho/try-together) · [安装指南](https://github.com/ChosenEcho/try-together/blob/main/document/install.md) · [数据与隐私](https://github.com/ChosenEcho/try-together/blob/main/document/privacy.md) · [常见问题](#常见问题) · [反馈问题](https://github.com/ChosenEcho/try-together/issues/new/choose)
+[一起试试](https://github.com/ChosenEcho/try-together) · [数据与隐私](https://github.com/ChosenEcho/try-together/blob/main/document/privacy.md) · [常见问题](#常见问题) · [反馈问题](https://github.com/ChosenEcho/try-together/issues/new/choose)
 
 <a id="试着写一篇回家的路"></a>
 
@@ -22,21 +22,9 @@
 
 ## 安装与升级
 
-正式版参考 · [复制安装源地址](https://chosenecho.github.io/try-together-index/) · [让 AI 用命令行安装](https://github.com/ChosenEcho/try-together/blob/main/document/install-ai.md)
-
-`https://chosenecho.github.io/try-together-index/index.json`
+[让 AI 安装](https://github.com/ChosenEcho/try-together/blob/main/document/install-ai.md)
 
 一起写作 `0.7.0`（`dsh-writing-together`）可独立使用，仅支持 DeepSeek Harness `0.4.0-rc.1` 的 Web 客户端。
-
-从源码安装时，请在本版本源码目录执行以下命令。
-
-```sh
-npm run build:editor
-npm pack
-dsh plugin --profile web add "./dsh-writing-together-0.7.0.tgz"
-```
-
-启用插件并完整重启 Harness，在插件详情核对实际版本，再到右侧栏打开「写作」。
 
 ### 从旧版升级
 
