@@ -14,11 +14,4 @@
 | 为缺陷找用例或补断言 | [覆盖清单](coverage.md)区分单稿与多稿验证。正文、活动稿与磁盘结果需分别核对。 |
 | 构建或验收 | 依照[测试规范](testing.md)准备依赖，运行 `npm run regression`。检查重建的编辑器、实际打包内容和[基线](../tests/regression/baseline.json)差异。 |
 
-## 历史资料
-
-| 阶段 | 可查资料 |
-| --- | --- |
-| 旧包及早期设计 | [产品设计](product-design.md) · [0.3.11 验收](acceptance-phase5.md) |
-| 多稿与首次保存 | [开发计划](development-plan.md)记录各阶段的目标与当时结果。[宿主能力验证](host-capabilities.md)对应 DSH 0.3.0-rc.4 的隔离实验。 |
-
-升级与回退先看[旧版升级说明](../README.md#从旧版升级)。旧计划和实验结果不能替代当前候选包的验收。
+升级与回退见[旧版升级说明](../README.md#从旧版升级)。

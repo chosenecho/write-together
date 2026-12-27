@@ -1,6 +1,6 @@
 # AI 开发约定
 
-从[文档导航](docs/README.md)定位需求和实现。以[产品需求](docs/PRD.md)、[架构设计](docs/architecture.md)、[界面规范](docs/ui-design.md)和[测试规范](docs/testing.md)为准。阶段计划和旧验收记录只用于追溯。
+从[文档导航](docs/README.md)定位需求和实现。以[产品需求](docs/PRD.md)、[架构设计](docs/architecture.md)、[界面规范](docs/ui-design.md)和[测试规范](docs/testing.md)为准。
 
 - 只完成用户要求及其必要配套修改，不扩大写作插件的职责或功能范围。
 - 工作区文稿是唯一正式数据源。读取、查找、修改和文件复制优先使用 DSH 已有能力，不新增重复的专用工具。
