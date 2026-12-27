@@ -313,3 +313,12 @@ test('首帧订阅先到，初始磁盘核对完成前不把旧版本交给用�
   assert.equal(await left.save(),true)
   assert.equal(control.files.get('/work/a.md').text,'首次输入')
 })
+
+test('只读目录和磁盘查询中断与可能落盘的操作分别提示，未知操作保守处理',async()=>{
+  const api={writingTogether:{request:async()=>({ok:false})}}
+  const m=replica('s',Promise.resolve(api),windowStub())
+  await assert.rejects(m.rpc('roots'),/目录/)
+  await assert.rejects(m.rpc('disk'),/无法读取文件/)
+  for(const action of ['resolve','hide','save','duplicate','rescue','futureAction'])
+    await assert.rejects(m.rpc(action),/保存结果待核对/)
+})

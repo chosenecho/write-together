@@ -187,6 +187,48 @@ async function mountedB(t){
   return {...ws,view,host,until,documentId}
 }
 
+test('自动保存已落盘而回执未到时，另存等待原回执再核对来源，不重复保存',async t=>{
+  const {host,view,control,B,A,until}=await mountedB(t)
+  const gate=Promise.withResolvers(),written=Promise.withResolvers()
+  host.beforeReply=data=>{
+    if(data.action==='save'){written.resolve();return gate.promise}
+  }
+  view.type('等待回执的草稿')
+  t.mock.timers.tick(600)
+  await written.promise
+  assert.equal(control.files.get(join(B,'第一章.txt')).text,'等待回执的草稿')
+  view.click('更多')
+  view.click('另存副本')
+  gate.resolve()
+  await until(n=>n.type==='select'&&n.value===B)
+  await view.click('另存副本')
+  assert.equal(host.calls.filter(c=>c.action==='save').length,1)
+  assert.equal(host.calls.filter(c=>c.action==='duplicate').length,1)
+  assert.equal(control.files.get(join(B,'第一章-副本.txt')).text,'等待回执的草稿')
+  assert.equal(control.files.get(join(A,'第一章.txt')).text,'原稿甲')
+})
+
+test('等待自动保存回执期间又编辑，停止本轮另存并保留新输入',async t=>{
+  const {host,view,control,B,until}=await mountedB(t)
+  const gate=Promise.withResolvers(),written=Promise.withResolvers()
+  host.beforeReply=data=>{
+    if(data.action==='save'){written.resolve();return gate.promise}
+  }
+  view.type('第一版')
+  t.mock.timers.tick(600)
+  await written.promise
+  view.click('更多')
+  view.click('另存副本')
+  view.type('第二版')
+  gate.resolve()
+  await until(n=>n.role==='alert'&&n.text.includes('版本已变化'))
+  assert.equal(view.body().value,'第二版')
+  assert.equal(control.files.get(join(B,'第一章.txt')).text,'第一版')
+  assert.equal(host.calls.some(c=>c.action==='duplicate'),false)
+  t.mock.timers.tick(600)
+  await until(()=>control.files.get(join(B,'第一章.txt')).text==='第二版')
+})
+
 test('多目录选稿从当前稿件所在目录开始，取消返回保留正文且不写盘',async t=>{
   const {view,B,control,until}=await mountedB(t)
   view.click('打开文稿')
@@ -435,4 +477,135 @@ test('注册表存在但会话、环境或资源暂不可查时不回退起始�
   ctx.get=name=>name==='workspaceRegistry'?undefined:get(name)
   assert.deepEqual((await rpc('roots')).roots,[A])
   assert.equal((await rpc('catalog')).root,A)
+})
+
+async function waitForPanel(view,predicate){
+  for(let i=0;i<300;i++){
+    const node=view.render().find(predicate)
+    if(node)return node
+    await delay(5)
+  }
+  assert.fail(String(predicate))
+}
+
+test('重启冲突稿比较退出后目录回执中断，只重查目录，确认后才另存',async t=>{
+  const ws=setup(t),{A,B,ctx,table,control,rpc}=ws
+  control.put(join(A,'x.txt'),'A')
+  control.put(join(B,'x.txt'),'B')
+  const {documentId,revision}=await rpc('openDocument',{root:B,path:'x.txt'})
+  await rpc('edit',{documentId,revision,text:'本地草稿'})
+  await ws.service.dispose()
+  control.put(join(B,'x.txt'),'外部版本')
+  const service=new Manuscripts(ctx,table)
+  t.after(()=>service.dispose())
+  const host=panel(t,{service}),view=host.mount(host.add(documentId))
+  await waitForPanel(view,n=>n.type==='button'&&n.text==='比较版本')
+  view.click('比较版本')
+  const compare=await waitForPanel(view,n=>n.type==='dialog'&&n.text.includes('外部版本'))
+  compare.onClose()
+  t.mock.timers.tick(400)
+  host.dropReply=data=>data.action==='roots'
+  await view.click('另存副本')
+  assert.equal(host.calls.filter(c=>c.action==='roots').length,1)
+  assert.equal(host.calls.some(c=>c.action==='duplicate'),false)
+  assert.equal(view.body().value,'本地草稿')
+  assert.match(view.find(n=>n.role==='alert'&&n.id!=='kw-error-s').text,/无法获取.*目录/)
+  host.dropReply=null
+  await view.click('重新获取目录')
+  assert.equal(view.find(n=>n.type==='select').value,B)
+  assert.equal(control.stats.writes.length,0)
+  host.dropReply=data=>data.action==='duplicate'
+  await view.render().filter(n=>n.type==='button'&&n.text==='另存副本').at(-1).onClick()
+  assert.ok(view.render().some(n=>n.role==='alert'&&n.text==='保存结果待核对'))
+  assert.equal(host.calls.filter(c=>c.action==='duplicate').length,1)
+  assert.equal(control.files.get(join(A,'x.txt')).text,'A')
+  assert.equal(control.files.get(join(B,'x.txt')).text,'外部版本')
+  assert.equal(control.files.get(join(B,'x-副本.txt')).text,'本地草稿')
+  assert.equal(control.stats.writes.length,1)
+})
+
+test('比较内另存重查到单目录仍需确认，文件复核断连不报保存未知',async t=>{
+  const {host,view,resources,B,until,control}=await mountedB(t)
+  view.type('待核对草稿')
+  control.put(join(B,'第一章.txt'),'外部修改')
+  t.mock.timers.tick(650)
+  await until(n=>n.type==='button'&&n.text==='比较版本'&&!n.disabled)
+  view.click('比较版本')
+  await until(n=>n.type==='dialog'&&n.text.includes('外部修改'))
+  resources.splice(0)
+  await view.click('另存我的修改')
+  assert.match(view.find(n=>n.type==='dialog').text,/没有可用的工作区目录/)
+  resources.push({kind:'dir',path:B})
+  const writes=control.stats.writes.length
+  await view.click('重新获取目录')
+  assert.ok(view.find(n=>n.type==='dialog').text.includes(B))
+  assert.equal(host.calls.some(c=>c.action==='duplicate'),false)
+  host.dropReply=data=>data.action==='disk'
+  await view.render().filter(n=>n.type==='button'&&n.text==='另存副本').at(-1).onClick()
+  assert.match(view.find(n=>n.type==='dialog').text,/无法读取文件/)
+  view.click('取消')
+  assert.equal(view.body().value,'待核对草稿')
+  assert.equal(control.stats.writes.length,writes)
+  assert.equal(host.calls.some(c=>c.action==='duplicate'),false)
+})
+
+test('目录查询期间重复点击只查一次，单目录也不能另存查询后变化的正文',async t=>{
+  const {host,view,resources,B,control,until}=await mountedB(t)
+  view.type('草稿一')
+  control.put(join(B,'第一章.txt'),'外部修改')
+  t.mock.timers.tick(650)
+  await until(n=>n.type==='button'&&n.text==='比较版本'&&!n.disabled)
+  resources.shift()
+  const gate=Promise.withResolvers()
+  host.beforeReply=data=>data.action==='roots'?gate.promise:undefined
+  const copy=view.button('另存副本')
+  const pending=copy.onClick()
+  await copy.onClick()
+  await until(()=>host.calls.some(c=>c.action==='roots'))
+  view.type('草稿二')
+  gate.resolve()
+  await pending
+  assert.equal(host.calls.filter(c=>c.action==='roots').length,1)
+  assert.equal(host.calls.some(c=>c.action==='duplicate'||c.action==='rescue'),false)
+  assert.ok(view.render().some(n=>n.role==='alert'&&n.text.includes('版本已变化')))
+  assert.equal(view.body().value,'草稿二')
+  assert.equal(control.files.get(join(B,'第一章.txt')).text,'外部修改')
+})
+
+test('多目录本地暂存沿用来源目录一键另存，丢回执不清候选也不重发',async t=>{
+  const ws=setup(t),{A,B,control,rpc}=ws
+  for(const dir of [A,B])control.put(join(dir,'原稿.txt'),'原件')
+  const {documentId,state}=await rpc('openDocument',{root:B,path:'原稿.txt'})
+  const host=panel(t,ws)
+  const key='dsh-writing:v2:draft:'+encodeURIComponent(B)+':'+encodeURIComponent(state.filePath)+':writer'
+  const raw=JSON.stringify({schema:2,sessionId:'s',windowId:'prior',version:'older',text:'本地暂存',updatedAt:1})
+  host.storage.set(key,raw)
+  const view=host.mount(host.add(documentId))
+  await waitForPanel(view,n=>n.type==='button'&&n.text==='另存副本')
+  host.dropReply=data=>data.action==='rescue'
+  await view.click('另存副本')
+  assert.deepEqual(host.calls.filter(c=>c.action==='rescue').map(c=>c.root),[B])
+  assert.equal(host.storage.get(key),raw)
+  assert.equal(view.body().value,'原件')
+  assert.ok(view.render().some(n=>n.role==='alert'&&n.text==='保存结果待核对'))
+  assert.equal(control.stats.writes.length,1)
+  assert.equal(control.files.get(join(A,'原稿.txt')).text,'原件')
+  assert.equal(control.files.get(join(B,'原稿.txt')).text,'原件')
+  assert.equal([...control.files.values()].filter(f=>f.text==='本地暂存').length,1)
+})
+
+test('多目录新稿保存失败后另存当前稿沿用原根，另存回执中断仍可见',async t=>{
+  const ws=setup(t),{B,service,control,rpc}=ws
+  const {documentId,revision}=await rpc('newDraft',{root:B,extension:'.txt'})
+  await rpc('edit',{documentId,revision,text:'待另存的新稿'})
+  const book=await service.load('s',documentId)
+  book.m.set({error:true,status:'原目录不可用'})
+  const host=panel(t,ws),view=host.mount(host.add(documentId))
+  await waitForPanel(view,n=>n.type==='button'&&n.text==='另存当前稿')
+  host.dropReply=data=>data.action==='rescue'
+  await view.click('另存当前稿')
+  assert.deepEqual(host.calls.filter(c=>c.action==='rescue').map(c=>c.root),[B])
+  assert.equal(view.body().value,'待另存的新稿')
+  assert.equal(control.stats.writes.length,1)
+  assert.ok(view.render().some(n=>n.role==='alert'&&n.text==='保存结果待核对'))
 })

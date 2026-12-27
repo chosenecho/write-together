@@ -488,7 +488,7 @@ export function createClient(require, makeEditor=createEditor, window=globalThis
 `),
       s.path&&h(Toolbar,{m,s,page}),
       location&&!s.nativeConflict&&!s.review&&!s.recoveryConflict&&h('small',{className:'kw-location',title:location.full},[location.folder,location.name].filter(Boolean).join(' / ')),
-      page?.error&&!page.modal&&(!s.error||s.nativeConflict)&&h('div',{role:'alert'},message(page.error)),
+      page?.error&&!page.modal&&(!s.error||message(page.error)!==saveLabel(s))&&h('div',{role:'alert'},message(page.error)),
       page&&s.fresh&&s.dirty&&!s.pendingPath&&s.error&&h(Button,{disabled:page.busy,onClick:()=>page.act('rescueCurrent')},t('copyCurrent')),
       page&&s.pendingPath&&(s.fresh||s.pendingRoot||s.path!==s.pendingPath)&&h('div',{role:'alert',className:'kw-recovery'},
         h('span',null,t('checkFiles',{files:[...new Set([s.path,s.pendingRoot?s.pendingRoot+'/'+s.pendingPath:s.pendingPath])].join(' · ')})),
@@ -687,19 +687,21 @@ export function createClient(require, makeEditor=createEditor, window=globalThis
           roots.map(root=>h('option',{key:root,value:root,title:root},folderLabel(roots,root)))))
     }
     function Destination({page,choice,m}){
-      const [root,choose]=useState(choice.root)
+      const [selected,choose]=useState()
+      const root=selected??choice.root
       const source=choice.kind==='create'?null:choice.source
       const state=useSyncExternalStore(m.subscribe,m.snapshot)
       const stale=source&&changedFile(source,state)
       const label=t(source?'copy':'create')
       return h(Modal,{open:true,title:label,closeLabel:t('close'),onClose:()=>{if(!page.busy)page.options(null)},
         footer:h('div',{style:row},h(Button,{'data-modal-autofocus':'',disabled:page.busy,onClick:()=>page.options(null)},t('cancel')),
+          choice.issue?h(Button,{disabled:page.busy||!!stale,onClick:()=>page.act(choice.kind,{...choice.opts,source,reloadRoots:true})},t('reloadRoots')):
           h(Button,{...primary,disabled:page.busy||!!stale||!root,onClick:()=>page.act(choice.kind,{...choice.opts,root,source})},label))},
         h('div',{style:{display:'grid',gap:14,minWidth:0}},
           source&&h(FileIdentity,{state:source,roots:choice.roots,label:t('sourceDraft')}),
           h(RootChoice,{roots:choice.roots,value:root,choose,disabled:page.busy,label:t('targetFolder')}),
           root&&h('div',{style:{fontSize:12,marginTop:-8,overflowWrap:'anywhere',color:'var(--dsw-alias-label-secondary)'}},choice.roots.length===1&&t('targetFolder')+' · ',root),
-          source&&h('div',{style:{fontSize:13}},t('copyPlan')),
+          choice.issue?h('div',{role:'alert'},t(choice.issue)):source&&h('div',{style:{fontSize:13}},t('copyPlan')),
           stale&&h('div',{role:'alert'},t('reviewSource'))),
         page.error&&h('div',{role:'alert'},message(page.error)))
     }
@@ -899,17 +901,35 @@ export function createClient(require, makeEditor=createEditor, window=globalThis
         lock(true);fail('')
         try{
           let target
-          const before=m.snapshot()
-          if(['copy','create','rescue','rescueCurrent'].includes(kind)&&opts.root===undefined){
-            const {roots}=await m.rpc('roots')
+          let before=m.snapshot()
+          if(kind==='copy'&&before.saving&&!opts.source&&!opts.initial){
+            // Pin the version from the in-flight save without starting another one.
+            const saved=await m.pendingSave()
             if(!current())return
-            if(!roots.length)throw Error('原目录不可用')
-            const detached=before.workspaceId&&!roots.includes(before.workspaceId)
-            if(detached||roots.length>1&&['copy','create'].includes(kind)){
-              options({kind,opts:detached?{...opts,diskVersion:undefined}:opts,roots,source:before,root:roots.includes(before.workspaceId)?before.workspaceId:roots[0]})
+            const latest=m.snapshot()
+            if(!saved)throw Error(latest.saveError||latest.status)
+            if(latest.dirty||changedFile({...before,version:latest.version},latest))throw Error('版本已变化，请重新核对。')
+            before=latest
+          }
+          if(['copy','create','rescue','rescueCurrent'].includes(kind)&&opts.root===undefined){
+            // A directory lookup has no write receipt. Keep the original source
+            // across explicit reloads, even if only one folder remains.
+            const source=opts.source??before
+            const result=await m.rpc('roots').catch(()=>null)
+            if(!current())return
+            const roots=result?.roots
+            const valid=Array.isArray(roots)&&roots.every(root=>typeof root==='string'&&root.length)
+            if(!valid||!roots.length){
+              options({kind,opts,source,roots:[],issue:valid?'noRoots':'rootsError'})
               return
             }
-            opts={...opts,root:before.workspaceId??roots[0]}
+            const detached=source.workspaceId&&!roots.includes(source.workspaceId)
+            if(opts.reloadRoots||detached||roots.length>1&&['copy','create'].includes(kind)){
+              options({kind,opts:detached?{...opts,diskVersion:undefined}:opts,roots,source,root:roots.includes(source.workspaceId)?source.workspaceId:roots[0]})
+              return
+            }
+            if(kind!=='create'&&changedFile(source,m.snapshot()))throw Error('版本已变化，请重新核对。')
+            opts={...opts,root:source.workspaceId??roots[0]}
           }
           if(opts.source&&changedFile(opts.source,m.snapshot()))throw Error('版本已变化，请重新核对。')
           if(opts.initial){

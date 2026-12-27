@@ -754,7 +754,7 @@ export function createEditor(sessionId, env=globalThis) {
     }
   }:{}
   return {...archive,pause:()=>clearTimeout(timer),resumeSave:()=>{clearTimeout(timer);timer=setTimeout(save,600)},receive,reveal:()=>!!view?.visible() && view.reveal(state),visible:()=>!!view?.visible(),restore,refresh,recoverStash,discardStash,flushStash,close,call,run,quote,open,save,
-    manual,select,set,bind,epoch:()=>epoch,
+    manual,select,set,bind,epoch:()=>epoch,pendingSave:()=>saving,
     history:action=>run({action}),
     snapshot:()=>state,subscribe:fn=>{listeners.add(fn);return ()=>listeners.delete(fn)}}
 }

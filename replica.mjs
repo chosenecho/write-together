@@ -17,9 +17,19 @@ export function replica(sessionId,ready,window,documentId,windowId){
   let initialRead,instance,quoted,seq=-1,revision,generation,subscription,tail=Promise.resolve(),unsent=false,serial=0
   async function rpc(action,data={}){
     const api=await ready
-    const result=await api.writingTogether.request(JSON.stringify({sessionId,owner,documentId,action,revision,id:crypto.randomUUID(),...data}))
-    if(!result.ok)throw Error('连接中断，保存结果待核对')
-    const r=JSON.parse(result.value??result.data??result.result)
+    const body=JSON.stringify({sessionId,owner,documentId,action,revision,id:crypto.randomUUID(),...data})
+    let r
+    try{
+      const result=await api.writingTogether.request(body)
+      if(!result.ok)throw Error()
+      r=JSON.parse(result.value??result.data??result.result)
+      if(!r||typeof r!=='object')throw Error()
+    }catch{
+      if(action==='disk')throw Error('无法读取文件，请检查位置和权限。')
+      if(['roots','directory','catalog','list'].includes(action))throw Error('无法获取工作区目录')
+      // Even resolve and hide can persist changes. Only exempt known reads.
+      throw Error('连接中断，保存结果待核对')
+    }
     if(r.error && typeof r.error==='string')throw Object.assign(Error(r.error),{code:r.code})
     return r
   }
