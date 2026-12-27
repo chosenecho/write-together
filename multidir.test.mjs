@@ -160,8 +160,110 @@ test('面板选择额外目录后自动保存到该目录，另存副本可选�
   view.click('更多')
   view.click('另存副本')
   const copy=await wait(n=>n.type==='select'&&n.value===B)
+  assert.match(view.find(n=>n.type==='dialog').text,/来源文稿.*note.txt.*B-extra/)
   copy.onChange({target:{value:A}})
+  assert.equal(view.find(n=>n.type==='select').value,A)
+  assert.match(view.find(n=>n['data-writing-file']==='').text,/B-extra/)
   await view.click('另存副本')
   assert.equal(control.files.get(join(A,'note-副本.txt')).text,'revised')
   assert.equal(control.files.get(join(B,'note.txt')).text,'revised')
+})
+
+async function mountedB(t){
+  const ws=setup(t),{A,B,control,rpc}=ws
+  for(const dir of [A,B])control.put(join(dir,'第一章.txt'),dir===A?'原稿甲':'原稿乙')
+  const {documentId}=await rpc('openDocument',{root:B,path:'第一章.txt'})
+  const host=panel(t,ws),view=host.mount(host.add(documentId))
+  async function until(predicate){
+    for(let i=0;i<300;i++){
+      const found=view.render().find(predicate)
+      if(found)return found
+      await delay(6)
+    }
+    assert.fail(String(predicate))
+  }
+  await until(n=>n.type==='textarea'&&n.value==='原稿乙')
+  return {...ws,view,host,until,documentId}
+}
+
+test('多目录选稿从当前稿件所在目录开始，取消返回保留正文且不写盘',async t=>{
+  const {view,B,control,until}=await mountedB(t)
+  view.click('打开文稿')
+  const select=await until(n=>n.type==='select'&&n.value===B)
+  assert.equal(select.title,B)
+  assert.equal(view.find(n=>n.type==='option'&&n.value===B).text,'B-extra')
+  const library=view.find(n=>n.className==='kw-pane kw-library')
+  library.onKeyDown({key:'Escape',nativeEvent:{},target:{tagName:'SELECT'},stopPropagation:()=>assert.fail('select owns Escape')})
+  view.find(n=>n.type==='button'&&n.text.includes('返回')).onClick()
+  assert.equal(view.body().value,'原稿乙')
+  assert.equal(control.stats.writes.length,0)
+})
+
+test('只读拒绝保存后明确反馈，恢复权限后只写原目录',async t=>{
+  const {view,A,B,control,policy,until}=await mountedB(t)
+  policy.mode='read-only'
+  view.type('用户修改')
+  t.mock.timers.tick(650)
+  await until(n=>n.id==='kw-error-s'&&n.text.includes('只读'))
+  assert.equal(control.stats.writes.length,0)
+  assert.equal(view.body().value,'用户修改')
+  policy.mode='workspace-write'
+  view.click('保存')
+  await until(n=>n.id==='kw-error-s'&&n.text==='已保存')
+  assert.equal(control.files.get(join(B,'第一章.txt')).text,'用户修改')
+  assert.equal(control.files.get(join(A,'第一章.txt')).text,'原稿甲')
+})
+
+test('比较、丢弃和覆盖均显示受影响稿件，二次外改后禁止重复覆盖',async t=>{
+  const {view,A,B,control,until}=await mountedB(t)
+  view.type('手动改稿')
+  control.put(join(B,'第一章.txt'),'磁盘一')
+  t.mock.timers.tick(650)
+  await until(n=>n.text==='比较版本'&&n.type==='button'&&!n.disabled)
+  for(const item of ['比较版本','丢弃修改']){
+    view.click(item)
+    const info=await until(n=>n['data-writing-file']==='')
+    assert.match(info.text,/第一章.txt.*B-extra/)
+    view.click(item==='比较版本'?'返回编辑':'取消')
+  }
+  await view.click('恢复草稿')
+  await until(n=>n.id==='kw-error-s'&&n.text==='未保存')
+  view.click('保存草稿到文件')
+  await until(n=>n.type==='button'&&n.text==='覆盖文件'&&!n.disabled)
+  assert.match(view.find(n=>n.type==='dialog').text,/第一章.txt.*B-extra/)
+  control.put(join(B,'第一章.txt'),'磁盘二')
+  await view.click('覆盖文件')
+  assert.equal(view.button('覆盖文件').disabled,true)
+  view.click('取消')
+  assert.equal(view.body().value,'手动改稿')
+  assert.equal(control.files.get(join(B,'第一章.txt')).text,'磁盘二')
+  assert.equal(control.files.get(join(A,'第一章.txt')).text,'原稿甲')
+})
+
+test('中断的跨目录另存重启后，查看目标按原记录打开副本，不创建或删除文件',async t=>{
+  const ws=setup(t),{A,B,ctx,control,table,rpc}=ws
+  control.put(join(B,'x.txt'),'B')
+  const {documentId}=await rpc('openDocument',{root:B,path:'x.txt'})
+  const record=[...table.keys()].find(k=>k.endsWith(documentId))
+  table.set(record,{...table.get(record),pending:'副本.txt',pendingRoot:A,operation:'duplicate',intentHash:'unverified'})
+  control.put(join(A,'副本.txt'),'目标稿')
+  control.put(join(B,'副本.txt'),'另一份')
+  const restarted=new Manuscripts(ctx,table)
+  t.after(()=>restarted.dispose())
+  const host=panel(t,{service:restarted}),view=host.mount(host.add(documentId))
+  async function until(predicate){
+    for(let i=0;i<300;i++){
+      if(view.render().some(predicate))return
+      await delay(6)
+    }
+    assert.fail(String(predicate))
+  }
+  await until(n=>n.type==='button'&&n.text==='查看目标')
+  view.click('查看目标')
+  await until(()=>host.calls.some(c=>c.action==='openDocument'))
+  assert.equal(host.calls.find(c=>c.action==='openDocument').root,A)
+  assert.equal(control.stats.writes.length,0)
+  assert.equal(control.files.get(join(B,'x.txt')).text,'B')
+  assert.equal(control.files.get(join(A,'副本.txt')).text,'目标稿')
+  assert.equal(control.files.get(join(B,'副本.txt')).text,'另一份')
 })

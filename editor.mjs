@@ -174,7 +174,8 @@ export function createEditor(sessionId, env=globalThis) {
   function set(change) {
     if('text' in change)change.quoteError=null
     if(Object.hasOwn(change,'mark'))clearTimeout(flashTimer)
-    if(change.status==='未保存' && state.saveError)change={...change,status:state.saveError,error:true}
+    // A verified recovery frame explicitly clears the previous save error. Local edits do not.
+    if(change.status==='未保存' && state.saveError && change.saveError!==null)change={...change,status:state.saveError,error:true}
     if(Object.hasOwn(change,'status')&&!Object.hasOwn(change,'error'))change.error=false
     state={...state,...change}
     if(!state.dirty)mirroredDraft=false

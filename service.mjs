@@ -241,6 +241,7 @@ export class Manuscripts {
       return result
     }catch(e){
       if(e.code==='FS_ALREADY_EXISTS')throw Error('文件已存在，请选择其他名称')
+      if(e.code==='WRITING_READ_ONLY')throw e
       const target=await this.ctx.fs.resolve(path,{cwd:b.root})
       const exists=await this.ctx.fs.stat(target).catch(e=>e.code!=='FS_NOT_FOUND')
       if(exists)b.unconfirmed=path
@@ -669,6 +670,7 @@ export class Manuscripts {
         return result
       }catch(e){
         if(e.code==='FS_STALE_VERSION')throw stale()
+        if(e.code==='WRITING_READ_ONLY'||e.code==='WRITING_ROOT_UNAVAILABLE')throw e
         if(e.code==='FS_ALREADY_EXISTS')throw Error('文件已存在或版本已变化，未覆盖。请另选新文件名。')
         throw Error(write?'保存结果待核对，请检查文件、权限和大小（最多 1 MiB）':'无法读取工作区文稿')
       }

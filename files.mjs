@@ -17,7 +17,7 @@ function inside(dir,file){
   const rel=relative(dir,file)
   return !!rel&&!isAbsolute(rel)&&rel.split(/[\\/]/)[0]!=='..'
 }
-const unavailable=()=>Error('文稿工作区已切换或目录不可用 (scope)')
+const unavailable=()=>Object.assign(Error('文稿工作区已切换或目录不可用 (scope)'),{code:'WRITING_ROOT_UNAVAILABLE'})
 function policyFor(ctx,sid){
   const service=ctx.get?ctx.get('sandboxPolicy'):ctx.sandboxPolicy
   if(!service)return
@@ -83,7 +83,7 @@ export function location(roots,root,path){
 export function writePolicy(ctx,sid,root,primary){
   const policy=policyFor(ctx,sid)
   const entries=resources(ctx,sid)
-  if(policy?.mode==='read-only')throw Error('只读工作区，未写入 (denied)')
+  if(policy?.mode==='read-only')throw Object.assign(Error('只读工作区，未写入 (denied)'),{code:'WRITING_READ_ONLY'})
   if(policy?.sessionId&&policy.sessionId!==sid||policy?.workspaceRoot&&!same(primary,policy.workspaceRoot))throw unavailable()
   if(entries&&!entries.some(r=>r.kind==='dir'&&same(root,r.path)))throw unavailable()
   if(root!==primary&&!allowed(ctx,sid,primary,root,policy))throw unavailable()
