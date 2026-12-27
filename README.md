@@ -22,13 +22,17 @@
 
 ## 安装与升级
 
-一起写作 `0.6.0`（`dsh-writing-together`）可独立使用，适用于 DeepSeek Harness `0.4.0-alpha.2` 的 Web 客户端。
+正式版参考 · [复制安装源地址](https://chosenecho.github.io/try-together-index/) · [让 AI 用命令行安装](https://github.com/ChosenEcho/try-together/blob/main/document/install-ai.md)
 
-此分支仅支持绑定一个本机绝对目录的会话。远程、多根或根目录不明确时，写作会停止文件操作。安装前核对包内 `engines.dsh`，同版本号的旧包不能用于此宿主。以下索引安装步骤仅适用于索引已有匹配包时。
+一起写作 `0.6.1`（`dsh-writing-together`）可独立使用，适用于 DeepSeek Harness `0.4.0-alpha.2` 的 Web 客户端。
 
-1. 在「设置 → 实验性插件」中启用「自定义插件索引」。
-2. 打开「插件 → 发现 → 添加索引源」，添加系列索引 `https://chosenecho.github.io/dsh-plugin-index/index.json`。
-3. 搜索「一起写作」，安装并启用对应的包。完整重启 Harness，在插件详情核对实际版本，再到右侧栏打开「写作」。
+会话需要一个明确的本机起始目录，可使用 DSH 工作区中已授权的其他本机目录。暂不支持远程会话。安装前核对包内 `engines.dsh`，同版本号的旧包不能用于此宿主。以下索引安装步骤仅适用于索引已有匹配包时。
+
+在本分支运行 `npm run build:editor` 和 `npm pack`，用隔离的 Web 配置安装生成的 .tgz 并重启。
+
+1. 在「插件 → 实验性插件」中启用「自定义插件索引」。
+2. 打开「插件 → 发现 → 添加索引源」，添加系列索引 `https://chosenecho.github.io/try-together-index/index.json`。
+3. 搜索「一起写作」，安装并启用对应的包。如有提示再重启 Harness，在插件详情核对实际版本，再到右侧栏打开「写作」。
 
 ### 从旧版升级
 
