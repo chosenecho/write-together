@@ -30,7 +30,7 @@ function unpackHistory(data){
 
 // Match workspace names before basenames. Keep same-title matches together
 // so a duplicate can never be resolved by whichever tab happens to be focused.
-function resolveAssignment(documents,a){
+async function resolveAssignment(documents,a,load){
   const open=documents.filter(d=>!d.hidden)
   const names=new Map()
   for(const d of open){
@@ -51,6 +51,11 @@ function resolveAssignment(documents,a){
     ||/(?:^|[，。；,;\s])(?:请)?不(?:要)?(?:修改|改动)(?:原文|文稿|文件)?(?:[。！!\s]|$)/.test(text)
   const targets=new Set(),sources=new Set(),used=[]
   let unclear=a.ambiguous
+  const quoted=new Set(a.quotes.map(q=>q.id))
+  const example=/参考[^/\n]*?版的语气，只改[^/\n]*?版这一段/u.exec(text)
+  // Resolve full paths first. The example itself must not match a short title.
+  let explicitPath,namedTwin=false
+  if(example)used.push([example.index,example.index+example[0].length])
   for(const [alias,ids] of [...names].sort(([x],[y])=>y.length-x.length)){
     let pos=-1
     while((pos=text.indexOf(alias,pos+1))>=0){
@@ -68,10 +73,49 @@ function resolveAssignment(documents,a){
       const source=reference.test(prefix)&&!direct||/^(?:作|当)为?参考/.test(suffix)||/不(?:要)?(?:修改|改动|改)$/.test(prefix)
       if(!source&&!editing.test(text)&&!direct)continue
       if(!source&&ids.size>1)unclear=true
+      if(!source&&alias.includes('/')&&(example||a.quotes.length)){
+        const leaf=alias.split('/').at(-1)
+        if(names.get(leaf)?.size>1)namedTwin=true
+        const full=quoted||(direct||!before||/[\s，。；,;]$/u.test(before))&&
+          (!after||/^[\s，。；,;]/u.test(after)||!example&&/^(这一段|的)/u.test(after))
+        if(full&&/\.(md|txt)$/i.test(leaf))explicitPath=alias
+      }
       for(const id of ids)(source?sources:targets).add(id)
     }
   }
-  const quoted=new Set(a.quotes.map(q=>q.id))
+  if(example||namedTwin){
+    const refs=open.filter(d=>quoted.has(d.id)).map(d=>{
+      const parts=d.path.replaceAll('\\','/').split('/')
+      return {id:d.id,dir:parts.at(-2),name:parts.at(-1)}
+    })
+    if(a.quotes.length>2||refs.length!==a.quotes.length)unclear=true
+    if(explicitPath){
+      const [id]=targets,parts=explicitPath.split('/'),dir=parts.at(-2)
+      if(targets.size!==1||sources.has(id))unclear=true
+      if(example){
+        const role='版的语气，只改'+dir+'版这一段'
+        if(!dir||!example[0].endsWith(role)||example[0]==='参考'+dir+role||
+           text.replace(role,'').includes('版这一段'))unclear=true
+        for(const ref of refs)if(ref.id!==id){
+          if(!ref.dir||ref.name!==parts.at(-1)||example[0]!=='参考'+ref.dir+role)unclear=true
+          sources.add(ref.id)
+        }
+      }
+    }else if(example&&!unclear&&refs.length===2&&!targets.size&&!sources.size){
+      for(const [source,target] of [refs,refs.toReversed()]){
+        if(source.dir&&target.dir&&source.dir!==target.dir&&source.name===target.name&&
+           text.trim()==='参考'+source.dir+'版的语气，只改'+target.dir+'版这一段。'){
+          sources.add(source.id)
+          targets.add(target.id)
+        }
+      }
+      if(targets.size!==1)unclear=true
+    }else unclear=true
+    if(!unclear)for(const q of a.quotes){
+      const book=await load(q.id)
+      if(q.revision!==book.revision||q.end<=q.start||q.end>book.m.snapshot().text.length)unclear=true
+    }
+  }
   const passage=/(这段|这句|选中|引用|this (selection|passage))/i.test(text)&&!reference.test(text)
   if(!targets.size&&quoted.size&&passage&&editing.test(text)){
     if(quoted.size>1)unclear=true
@@ -81,13 +125,20 @@ function resolveAssignment(documents,a){
   const single=targets.size===1?[...targets][0]:undefined
   const id=single??a.current??fallback
   if(!targets.size&&sources.has(id)&&!readOnly)unclear=true
-  if(!targets.size&&quoted.size>1&&!readOnly&&!reference.test(text))unclear=true
+  if(!targets.size&&quoted.size>1&&!readOnly){
+    // A reference alone cannot disambiguate two quoted drafts with the same filename.
+    const files=documents.filter(d=>quoted.has(d.id)).map(d=>d.path.split(/[\\/]/).at(-1))
+    if(!reference.test(text)||quoted.size===2&&files.length===2&&files[0]===files[1])unclear=true
+  }
   return {target:unclear||targets.size>1?null:id,targets,sources,unclear,readOnly}
 }
 
 const namingPrompt='请为文稿起一个具体名称，不要使用“未命名”。无法确定名称时请询问用户。'
 const nameRequired=()=>({success:false,saved:false,needs_name:true,error:namingPrompt})
 const blocked='输入尚未同步，已暂停相关读写'
+const saveBinding=(b,path,key)=>hash('sha256',JSON.stringify([b.record,b.root,path,key]))
+const savedBytes=(format,text)=>format.bom+text.replace(/\n/g,format.eol)
+const knownVersion=v=>typeof v==='string'&&v.length>0
 const stale=()=>Object.assign(Error('文件已存在或版本已变化，未覆盖。请核对草稿。'),{code:'FS_STALE_VERSION'})
 const visible=b=>{
   const panes=[...b.views.values()].filter(v=>v.visible && v.revision===b.revision)
@@ -242,9 +293,15 @@ export class Manuscripts {
       throw Error(exists?'保存结果待核对 '+path:'保存失败，请检查文件名、权限和大小')
     }
   }
-  async fileAction(b,a){
+  async fileAction(b,a,client){
     const {m}=b,s=m.snapshot(),rename=a.action==='rename'
-    if(!s.path||b.unconfirmed)throw Error('请先核对文件 '+(b.unconfirmed??''))
+    // Only an explicit copy of the verified conflict draft may supersede its stalled save.
+    const save=b.unconfirmed&&b.pendingSave
+    const rescue=save&&client&&a.action==='duplicate'&&!b.operation&&b.unconfirmed===s.path&&
+      a.destination===undefined&&a.folder===undefined&&a.name===undefined&&
+      s.dirty&&b.review&&knownVersion(s.version)&&s.version!==save.version&&
+      hash('sha256',savedBytes(save,s.text))===save.digest
+    if(!s.path||b.unconfirmed&&!rescue)throw Error('请先核对文件 '+(b.unconfirmed??''))
     const parts=s.path.replaceAll('\\','/').split('/'),leaf=parts.pop()
     const ext=s.fresh&&a.extension?a.extension:leaf.match(/\.(md|txt)$/i)[0]
     const folder=parts.join('/')
@@ -272,7 +329,9 @@ export class Manuscripts {
       b.operation=a.action
       const original=await document(this.ctx,{sessionId:b.sid,action:'read',path:s.path})
       if((a.diskVersion!==undefined&&original.version!==a.diskVersion)||(original.version!==current.version&&!s.nativeConflict))throw stale()
-      const raw=!rename&&s.dirty?s.bom+s.text.replace(/\n/g,s.eol):original.text
+      if(rescue&&(!knownVersion(original.version)||original.version===save.version||
+         original.version!==(a.diskVersion??current.version)))throw stale()
+      const raw=!rename&&s.dirty?savedBytes(rescue?save:s,s.text):original.text
       b.intentHash=hash('sha256',raw)
       await this.persist(b,dest)
       if(rename){
@@ -294,14 +353,22 @@ export class Manuscripts {
           this.publish(peer)
         }
       }else{
+        if(rescue){
+          const check=await document(this.ctx,{sessionId:b.sid,action:'read',path:s.path,version:original.version})
+          if(!check.unchanged||b.pending.size||save.binding!==saveBinding(b,s.path,await this.target(b.root,s.path)))throw stale()
+        }
         await this.createVerified(b,dest,raw)
         b.unconfirmed=dest
         const copy=await this.openDocument(b.sid,dest)
         if(s.dirty){
           m.set({dirty:false,version:undefined,nativeConflict:false})
-          if(await m.refresh()===false){m.set(s);throw Error('原稿待核对，副本已保存 '+dest)}
+          if(await m.refresh()===false||rescue&&m.snapshot().version!==original.version){
+            m.set(s)
+            throw Error('原稿待核对，副本已保存 '+dest)
+          }
         }
         b.unconfirmed=undefined
+        b.pendingSave=undefined
         m.set({status:'已另存为 '+dest,error:false})
         return {copyId:copy.documentId??'legacy',destination:dest}
       }
@@ -310,7 +377,7 @@ export class Manuscripts {
       throw e
     }finally{
       this.locks.delete(key)
-      if(!b.unconfirmed)b.operation=undefined
+      if(!b.unconfirmed||rescue&&b.unconfirmed===s.path)b.operation=undefined
     }
     return {}
   }
@@ -381,7 +448,8 @@ export class Manuscripts {
     const turn=this.turns.get(sid)
     if(turn?.switched&&action!=='state')throw Error('文稿已关闭或切换，请确认目标')
     const a=this.assignment(sid)
-    const {target,targets,unclear,readOnly}=resolveAssignment(documents,a)
+    const load=id=>this.load(sid,this.documentId(id))
+    const {target,targets,unclear,readOnly}=await resolveAssignment(documents,a,load)
     const id=specified??target
     if(specified&&!documents.some(d=>d.id===specified))throw Error('无法确认文稿，请重新选择')
     const change=['undo','redo','copy','close','save'].includes(action)
@@ -393,7 +461,6 @@ export class Manuscripts {
       documents:summary,references:a.quotes}
     if(action==='state'&&!id&&documents.length)return {success:true,...meta,status:'请确认目标文稿'}
     if(!id&&(change||action==='reveal')&&documents.length)throw Error('请先明确目标文稿')
-    const load=id=>this.load(sid,this.documentId(id))
     const run=(id,params)=>this.execute(sid,{...params,documentId:this.documentId(id)},options)
     const present=async(id,action)=>{
       const b=await load(id)
@@ -467,7 +534,8 @@ export class Manuscripts {
     const a=this.assignment(sid)
     const {documents}=await this.request({sessionId:sid,action:'directory'})
     if(!documents.length)return
-    const {target:id,targets,sources,unclear,readOnly}=resolveAssignment(documents,a)
+    const load=id=>this.load(sid,this.documentId(id))
+    const {target:id,targets,sources,unclear,readOnly}=await resolveAssignment(documents,a,load)
     const root=await this.scope(sid)
     const multi=documents.filter(d=>!d.hidden).length>1
     for(const file of files){
@@ -489,7 +557,7 @@ export class Manuscripts {
         throw Error('请明确目标文稿，不能改写参考稿')
       if(!targets.size&&a.quotes.length===1&&a.quotes[0].id!==d.id&&!/参考|借鉴|reference/i.test(a.text))
         throw Error('请确认要修改引用来源还是当前稿')
-      const source=await this.load(sid,this.documentId(d.id))
+      const source=await load(d.id)
       for(const q of a.quotes.filter(q=>q.id===d.id)){
         if(q.revision===source.revision)continue
         const prior=source.quotations?.get(JSON.stringify([q.revision,q.start,q.end]))
@@ -614,7 +682,7 @@ export class Manuscripts {
           operation:undefined,pending:undefined,draft:undefined,intentHash:undefined,intentId:undefined}
         await this.table.put(record,row)
       }else if(!destination&&await absent(row.pending)){
-        row={...row,pending:undefined,operation:undefined}
+        row={...row,pending:row.operation==='duplicate'&&row.pendingSave?row.path:undefined,operation:undefined}
         await this.table.put(record,row)
       }
     }
@@ -661,6 +729,26 @@ export class Manuscripts {
     }else if(row?.path){
       if(!await b.m.open('read',row.path))throw Error('无法恢复当前稿，请核对磁盘文件')
       const disk=b.m.snapshot()
+      b.key=await this.target(root,row.path)
+      if(row.version!==disk.version)b.revision=randomUUID()
+      const save=row.pendingSave
+      if(save&&!row.operation&&row.pending===row.path&&row.draft!==undefined&&
+         knownVersion(row.version)&&knownVersion(save.version)&&knownVersion(disk.version)&&
+         save.binding===saveBinding(b,row.path,b.key)&&hash('sha256',savedBytes(save,row.draft))===save.digest){
+        b.pendingSave=save
+        // The editor normalizes BOM and line endings. Verify the actual bytes of this version.
+        if(row.version===save.version&&row.revision===save.revision&&disk.version!==save.version&&row.draft===disk.text){
+          const actual=await document(this.ctx,{sessionId:sid,action:'read',path:row.path})
+          if(actual.version===disk.version&&hash('sha256',actual.text)===save.digest&&
+             await this.scope(sid)===root&&await this.target(root,row.path)===b.key){
+            const current=this.table.get(record)
+            if(current?.revision!==row.revision||current.pending!==row.pending||current.intentId!==row.intentId)throw stale()
+            await this.persist(b)
+            b.pendingSave=undefined
+            row={...row,pending:undefined}
+          }
+        }
+      }
       if(row.draft!==undefined && row.draft!==disk.text){
         b.m.manual(row.draft)
         b.review=true
@@ -669,10 +757,6 @@ export class Manuscripts {
       }
       if(row.pending){b.unconfirmed=row.pending;b.review=true}
       if(row.pending)b.m.set({status:'保存结果待核对，请检查 '+(row.path===row.pending?row.path:row.path+' 和 '+row.pending),error:true})
-    }
-    if(row?.path&&!row.fresh){
-      b.key=await this.target(root,row.path)
-      if(row.version!==b.m.snapshot().version)b.revision=randomUUID()
     }
     const cold=this.cold.get(record)
     if(cold && cold.path===row?.path && cold.version===b.m.snapshot().version){
@@ -691,8 +775,14 @@ export class Manuscripts {
   }
   async persist(b,pending=b.unconfirmed){
     const s=b.m.snapshot()
+    // Only a same-path save has a previous version. Never infer a receipt for a new file.
+    let pendingSave=b.pendingSave
+    if(pending&&pending===s.path&&!b.unconfirmed&&!b.operation&&!s.fresh&&s.dirty&&b.key&&knownVersion(s.version)){
+      pendingSave={binding:saveBinding(b,s.path,b.key),version:s.version,revision:b.revision,
+        digest:hash('sha256',savedBytes(s,s.text)),bom:s.bom,eol:s.eol}
+    }
     await this.table.put(b.record,{root:b.root,path:s.path,version:s.version??'',revision:b.revision,
-      hidden:b.hidden,fresh:!!s.fresh,pristine:b.pristine,automatic:b.automatic,previous:b.previous,operation:b.operation,...(pending&&{intentId:b.intentId,intentHash:b.intentHash}),...(s.dirty && {draft:s.text}),...(pending && {pending})})
+      hidden:b.hidden,fresh:!!s.fresh,pristine:b.pristine,automatic:b.automatic,previous:b.previous,operation:b.operation,...(pending&&{intentId:b.intentId,intentHash:b.intentHash,pendingSave}),...(s.dirty && {draft:s.text}),...(pending && {pending})})
   }
   publish(b){
     const s=b.m.snapshot()
@@ -933,6 +1023,7 @@ export class Manuscripts {
         m.select(...selection)
         Object.assign(info,await m.run(a))
       }
+      if(b.unconfirmed&&b.unconfirmed===s.path)info.saved=false
       if(s.fresh)Object.assign(info,{saved:false,fresh:true,file_path:undefined})
       if(untitled(s.path)){
         if(s.fresh)Object.assign(info,{needs_name:true,notice:namingPrompt})
@@ -998,7 +1089,7 @@ export class Manuscripts {
       b.review=!a.discard
       b.pending.delete(owner)
     }else if(action==='rename'||action==='duplicate'){
-      try{Object.assign(result,await this.allocate(()=>this.fileAction(b,a)))}
+      try{Object.assign(result,await this.allocate(()=>this.fileAction(b,a,client)))}
       catch(e){
         if(s.version!==m.snapshot().version)b.revision=randomUUID()
         if(b.unconfirmed)m.set({error:true,status:e.message})
@@ -1024,7 +1115,7 @@ export class Manuscripts {
       if(action==='hide')b.hidden=![...b.views.values()].some(v=>v.owner!==owner&&v.visible)
       if(b.review && action==='hide' && s.dirty)throw Error('请先核对恢复稿')
       if(!await m.save())result={success:false,error:m.snapshot().status}
-      else if(action==='save' && s.dirty&&!b.operation)b.unconfirmed=undefined
+      else if(action==='save' && s.dirty&&!b.operation){b.unconfirmed=undefined;b.pendingSave=undefined}
     }else if(action==='close'){
       result=await m.run(a,undefined,m.epoch(),()=>{})
       if(result.success)b.hidden=true

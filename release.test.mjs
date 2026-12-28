@@ -29,8 +29,6 @@ test('package.json 声明可发布入口，文件白名单固定只含运行所�
   ].sort()
   assert.deepEqual([...pkg.files].sort(), expectedFiles,
     'package.json#files 必须保持固定允许集，辅助脚本和测试夹具不得进入发布包')
-  const shipped = new Set(pkg.files)
-  for (const required of expectedFiles) assert.ok(shipped.has(required), required)
   for (const file of pkg.files) {
     assert.ok(existsSync(join(root, file)), '白名单文件不存在: ' + file)
     assert.ok(!/^(?:tests|docs|\.github)[/\\]/.test(file), '测试或文档目录不应发布: ' + file)

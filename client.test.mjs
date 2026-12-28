@@ -1431,16 +1431,21 @@ test('W08 restore 优先恢复本会话上次文稿，没有记录时退回最�
 
 // ── W09 保存与草稿恢复 ────────────────────────────────────────────
 
-test('W09 停笔约 600 毫秒后自动保存，保存成功后清除本地暂存', async () => {
+test('W09 停笔约 600 毫秒后自动保存，保存成功后清除本地暂存', async t => {
+  t.mock.timers.enable({apis: ['setTimeout']})
+  const tick = async ms => {
+    t.mock.timers.tick(ms)
+    await new Promise(resolve => setImmediate(resolve))
+  }
   const {control, m} = setup()
   await m.run(doc('原文'))
   m.manual('新稿')
   assert.equal(control.disk('父亲.md'), '原文')
   assert.equal(m.snapshot().dirty, true)
   assert.equal(m.snapshot().status, '未保存')
-  await sleep(100)
+  await tick(100)
   assert.equal(control.disk('父亲.md'), '原文')
-  await sleep(650)
+  await tick(650)
   assert.equal(control.disk('父亲.md'), '新稿')
   assert.equal(m.snapshot().dirty, false)
   assert.equal(m.snapshot().status, '已保存')

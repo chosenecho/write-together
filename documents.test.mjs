@@ -499,3 +499,277 @@ test('英文新稿保持暂存身份，首次命名之前不会写盘',async t=>
   assert.equal(entry.preview,'hello')
   assert.equal(control.files.has('/work/Untitled.md'),false)
 })
+
+test('W1 同名双引用的目录称呼无法唯一对应时先澄清，不按当前稿授权',async t=>{
+  const {open,control,service,rpc}=setup(t)
+  const example='参考散文版的语气，只改投稿版这一段。'
+  for(const [folders,request,indices=[0,1]] of [
+    [['散文','投稿'],example+'参考投稿版的语气，只改散文版这一段。'],
+    [['甲/投稿','乙/投稿'],example],
+    [['散文','投稿'],'参考散文，初稿版的语气，只改投稿版这一段。'],
+    [['投稿','投稿版的语气，只改投稿'],'参考投稿版的语气，只改投稿版的语气，只改投稿版这一段。'],
+    [['散文','投稿'],example,[0,0]],
+    [['散文','投稿'],example,[]]
+  ]){
+    const docs=[]
+    for(const folder of folders){
+      const path=folder+'/春天.md'
+      control.put('/work/'+path,'同一句。')
+      docs.push(await open(path))
+    }
+    const quotes=indices.map(i=>docs[i]).map(d=>'> [写作引用 '+d.documentId+' '+d.revision+' 0-4]').join('\n')
+    const rpcId=crypto.randomUUID()
+    await rpc('submitted',{rpcId,targetId:docs[0].documentId})
+    service.turn('s',true)
+    service.message('s',{source:{rpcId},content:[{text:quotes+'\n'+request}]})
+    const state=await service.route('s',{action:'state'},{tool:true})
+    assert.equal(state.requires_clarification,true)
+    assert.equal(state.active_document_id,null)
+    for(const d of docs)await assert.rejects(service.guard('s',['/work/'+d.state.path]),/确认/)
+    service.turn('s',false)
+  }
+})
+
+async function interruptedSave(t,beforeWrite=false){
+  const env=setup(t)
+  const {open,service,table,control,rpc}=env
+  const path='A/story.md',file='/work/'+path,text='手改\n第二行\n末行',raw='\uFEFF手改\r\n第二行\r\n末行'
+  control.put(file,'\uFEFF旧稿\r\n第二行')
+  const draft=await open(path),documentId=draft.documentId
+  const {revision}=await rpc('edit',{documentId,revision:draft.revision,text})
+  const put=table.put
+  table.put=async(k,v)=>{
+    if(!v.pending)throw Error('中断完成回执')
+    await put(k,v)
+    if(beforeWrite)throw Error('落盘前中断')
+  }
+  await assert.rejects(rpc('save',{documentId,revision}),/恢复记录/)
+  table.put=put
+  await service.dispose()
+  const record=service.recordKey('s',documentId)
+  assert.equal(table.get(record).pending,path)
+  assert.equal(table.get(record).draft,text)
+  assert.equal(control.stats.writes.length,beforeWrite?0:1)
+  return {...env,record,documentId,path,file,text,raw}
+}
+
+test('W2 普通保存落盘后丢回执，重开核对原字节并解除对应未决，零次补写',async t=>{
+  const {start,table,control,record,documentId,path,file,raw}=await interruptedSave(t)
+  const svc=start()
+  const frame=await svc.openDocument('s',path)
+  assert.equal(frame.documentId,documentId)
+  assert.equal(frame.state.pendingPath,undefined)
+  assert.equal(frame.state.review,false)
+  assert.equal(table.get(record).pending,undefined)
+  assert.equal(table.get(record).draft,undefined)
+  assert.equal(table.get(record).version,control.files.get(file).version)
+  const state=await svc.route('s',{action:'state'},{tool:true})
+  assert.deepEqual([state.saved,state.dirty,state.error,state.status],[true,false,false,'已保存'])
+  await svc.guard('s',[file])
+  assert.equal(control.stats.writes.length,1)
+  const copy=await svc.request({sessionId:'s',action:'duplicate',documentId,revision:frame.revision})
+  assert.equal(control.files.get('/work/'+copy.destination).text,raw)
+  assert.equal(control.files.get(file).text,raw)
+  assert.equal(control.stats.writes.filter(w=>w.path===file).length,1)
+})
+
+test('W3 普通保存落盘前中断又遇外改，只允许核实后的手稿独占另存，不重写原件',async t=>{
+  for(const entry of ['direct','compare','restore']){
+    const {start,control,table,record,documentId,path,file,text,raw}=await interruptedSave(t,true)
+    const original='外部版本\n保留'
+    const version=control.put(file,original)
+    control.put('/work/A/story-副本.md','占用')
+    const svc=start()
+    let frame=await svc.openDocument('s',path)
+    const send=(action,args={})=>svc.request({sessionId:'s',documentId,revision:frame.revision,owner:'tab',id:crypto.randomUUID(),action,...args})
+    assert.equal(frame.state.nativeConflict,true)
+    assert.equal(frame.state.text,text)
+    await assert.rejects(svc.guard('s',[file]),/核对/)
+    if(entry==='restore')frame=await send('resolve',{version,text,discard:false})
+    const copy=()=>send('duplicate',{id:'once',diskVersion:entry==='compare'?version:undefined})
+    const result=await copy()
+    assert.equal((await copy()).copyId,result.copyId)
+    assert.equal(result.destination,'A/story-副本 (2).md')
+    assert.equal(result.state.text,original)
+    assert.equal(result.state.dirty,false)
+    assert.equal(table.get(record).pending,undefined)
+    assert.equal(control.files.get(file).version,version)
+    assert.equal(control.files.get(file).text,original)
+    assert.equal(control.files.get('/work/A/story-副本.md').text,'占用')
+    assert.equal(control.files.get('/work/'+result.destination).text,raw)
+    assert.deepEqual(control.stats.writes.map(w=>w.intent.kind),['createIfAbsent'])
+  }
+})
+
+test('W2 正文或字节格式不符、版本不明、目标或稿件身份不符均保留未决',async t=>{
+  const {start,ctx,control,table,file,path,documentId,record,raw,text}=await interruptedSave(t)
+  const pending=structuredClone(table.get(record)),resolve=ctx.fs.resolve
+  for(const kind of ['正文','BOM','换行','混合换行','原版本','缺版本','缺旧版本','目标','稿件','会话','较新输入']){
+    const row=structuredClone(pending)
+    const other=kind==='会话'?'b':'s',id=kind==='稿件'?crypto.randomUUID():documentId
+    const svc=start()
+    const key=svc.recordKey(other,id)
+    const disk=kind==='正文'?raw+'外改':kind==='BOM'?raw.slice(1):kind==='换行'?raw.replaceAll('\r\n','\n'):
+      kind==='混合换行'?raw.replace('\r\n','\n'):raw
+    control.put(file,disk)
+    ctx.fs.resolve=resolve
+    if(kind==='原版本')control.files.get(file).version=row.version
+    if(kind==='缺版本')control.files.get(file).version=''
+    if(kind==='缺旧版本')row.version=''
+    if(kind==='较新输入')row.draft=text+'新输入'
+    if(kind==='目标'){
+      control.put('/work/other.md',raw)
+      ctx.fs.resolve=(p,o)=>p===path?'/work/other.md':resolve(p,o)
+    }
+    table.set(key,row)
+    const {state}=await svc.request({sessionId:other,documentId:id,action:'snapshot'})
+    assert.equal(state.pendingPath,path,kind)
+    assert.equal(table.get(key).pending,path,kind)
+    assert.equal(state.text,row.draft,kind)
+    assert.equal((await svc.execute(other,{documentId:id,action:'state'})).saved,false,kind)
+    await assert.rejects(svc.guard(other,[kind==='目标'?'/work/other.md':file]),/核对/)
+    await svc.dispose()
+    if(key!==record)table.delete(key)
+  }
+  assert.equal(control.stats.writes.length,1)
+})
+
+test('W3 再次外改、手稿过期或创建失败不丢稿，副本回执未知时禁止重复创建',async t=>{
+  const {start,ctx,control,record,table,documentId,file,path,text,raw}=await interruptedSave(t,true)
+  const old=control.put(file,'外改')
+  const svc=start()
+  const frame=await svc.openDocument('s',path)
+  const send=(extra={})=>svc.request({sessionId:'s',action:'duplicate',documentId,owner:'tab',revision:frame.revision,id:crypto.randomUUID(),...extra})
+  const diskVersion=control.put(file,'再次外改')
+  await assert.rejects(send({diskVersion:old}),{code:'FS_STALE_VERSION'})
+  await assert.rejects(send({revision:'过期',diskVersion}),{code:'FS_STALE_VERSION'})
+  await assert.rejects(send({diskVersion,destination:'别处.md'}))
+  await assert.rejects(svc.route('s',{action:'copy',path:'代存.md'},{tool:true}))
+  const write=ctx.fs.writeText
+  ctx.fs.writeText=()=>{throw Error('拒绝写入')}
+  await assert.rejects(send({diskVersion}),/保存失败/)
+  assert.equal(table.get(record).draft,text)
+  assert.equal(table.get(record).pending,path)
+  assert.equal(control.stats.writes.length,0)
+  ctx.fs.writeText=(...args)=>{write(...args);throw Error('回执未知')}
+  await assert.rejects(send({diskVersion}),/待核对/)
+  assert.equal(table.get(record).pending,'A/story-副本.md')
+  assert.equal(table.get(record).draft,text)
+  ctx.fs.writeText=write
+  await assert.rejects(send({diskVersion}),/核对/)
+  await svc.dispose()
+  const next=start()
+  const again=await next.openDocument('s',path)
+  await assert.rejects(next.request({sessionId:'s',action:'duplicate',documentId,revision:again.revision}),/核对/)
+  assert.equal(control.files.get('/work/A/story-副本.md').text,raw)
+  assert.equal(control.files.get(file).text,'再次外改')
+  assert.equal(control.stats.writes.length,1)
+})
+
+test('W1 同名双引用仅有参考措辞而目标不明时，两稿都不随前台获准写入',async t=>{
+  const {service,rpc,open,control}=setup(t)
+  const paths=['散文/春天.md','投稿/春天.md'],docs=[]
+  for(const path of paths){
+    control.put('/work/'+path,'同一句。')
+    docs.push(await open(path))
+  }
+  const submit=async(focus,text)=>{
+    const rpcId=crypto.randomUUID()
+    await rpc('submitted',{rpcId,targetId:docs[focus].documentId})
+    service.turn('s',true)
+    service.message('s',{source:{rpcId},content:[{text}]})
+    return service.route('s',{action:'state'},{tool:true})
+  }
+  for(const request of ['参考散文版的语气,只改投稿版这一段。','参考这两段，只改这一段。']){
+    for(const focus of [0,1])for(const order of [[0,1],[1,0]]){
+      const quotes=order.map(i=>'> [写作引用 '+docs[i].documentId+' '+docs[i].revision+' 0-4]').join('\n')
+      const state=await submit(focus,quotes+'\n'+request)
+      assert.equal(state.requires_clarification,true)
+      assert.equal(state.active_document_id,null)
+      for(const path of paths)await assert.rejects(service.guard('s',['/work/'+path]),/确认/)
+      service.turn('s',false)
+      const next=await submit(focus,'查看当前稿。')
+      assert.equal(next.active_document_id,docs[focus].documentId)
+      service.turn('s',false)
+    }
+  }
+})
+
+test('W1 完整路径点名不被正文中的跨稿示例拦截，目标冲突或残缺时仍须确认',async t=>{
+  for(const folder of ['投稿','投稿，终稿']){
+    const {service,rpc,open,control}=setup(t)
+    const paths=['散文/春天.md',folder+'/春天.md'],docs=[]
+    for(const path of paths){
+      control.put('/work/'+path,'同一句。')
+      docs.push(await open(path))
+    }
+    const example='参考散文版的语气，只改'+folder+'版这一段。'
+    const named='只改《'+paths[1]+'》'
+    for(const [request,allow] of [
+      [named+'，把“'+example+'”写入末尾。',true],
+      [example+'目标文件是《'+paths[1]+'》。',true],
+      [named+'。'+example,true],
+      ['只改《'+paths[0]+'》。'+example,false],
+      [named+'。'+example+'只改《'+paths[0]+'》。',false],
+      [named+'。'+example+'只改散文版这一段。',false],
+      ['只改《'+folder+'/春天》。'+example,false],
+      ['只改《其他/'+paths[1]+'》。'+example,false],
+      ['只改《'+paths[1]+'副本》。'+example,false],
+      ['只改'+paths[1]+'副本。'+example,false],
+      [example,false]
+    ])for(const focus of docs){
+      const rpcId=crypto.randomUUID()
+      await rpc('submitted',{rpcId,targetId:focus.documentId})
+      service.turn('s',true)
+      service.message('s',{source:{rpcId},content:[{text:request}]})
+      const state=await service.route('s',{action:'state'},{tool:true})
+      assert.equal(state.active_document_id,allow?docs[1].documentId:null)
+      assert.equal(!!state.requires_clarification,!allow)
+      await assert.rejects(service.guard('s',['/work/'+paths[0]]),/参考稿|确认/)
+      if(allow)await service.guard('s',['/work/'+paths[1]])
+      else await assert.rejects(service.guard('s',['/work/'+paths[1]]),/确认/)
+      service.turn('s',false)
+    }
+  }
+})
+
+test('W1 明确完整路径优先于附带的有效参考引用，失效引用不授权',async t=>{
+  const {service,rpc,open,control}=setup(t)
+  const paths=['散文/春天.md','投稿/春天.md'],docs=[]
+  for(const path of paths){
+    control.put('/work/'+path,'同一句。')
+    docs.push(await open(path))
+  }
+  const quote=(i,rev=docs[i].revision,range='0-4')=>'> [写作引用 '+docs[i].documentId+' '+rev+' '+range+']'
+  const a=quote(0),b=quote(1),example='参考散文版的语气，只改投稿版这一段。'
+  const named='只改《'+paths[1]+'》。',plain='参考'+paths[0]+'，只改'+paths[1]+'这一段。'
+  const check=async(focus,quotes,request,allow)=>{
+    const rpcId=crypto.randomUUID()
+    await rpc('submitted',{rpcId,targetId:docs[focus].documentId})
+    service.turn('s',true)
+    service.message('s',{source:{rpcId},content:[{text:[...quotes,request].join('\n')}]})
+    const state=await service.route('s',{action:'state'},{tool:true})
+    assert.equal(state.active_document_id,allow?docs[1].documentId:null)
+    assert.equal(!!state.requires_clarification,!allow)
+    await assert.rejects(service.guard('s',['/work/'+paths[0]]),/参考稿|确认/)
+    if(allow)await service.guard('s',['/work/'+paths[1]])
+    else await assert.rejects(service.guard('s',['/work/'+paths[1]]),/确认/)
+    service.turn('s',false)
+  }
+  for(const focus of [0,1]){
+    for(const quotes of [[a],[b],[a,b],[b,a]]){
+      await check(focus,quotes,named+example,true)
+      await check(focus,quotes,plain,true)
+      await check(focus,quotes,example+'目标文件是《'+paths[1]+'》。',true)
+    }
+    for(const quotes of [[a,a],[b,b],[a,b,a],[quote(0,'过期'),b],[a,quote(1,'过期')],
+      [quote(0,undefined,'0-0')],[a,quote(1,undefined,'0-5')]]){
+      await check(focus,quotes,named+example,false)
+      await check(focus,quotes,plain,false)
+    }
+    for(const request of ['只改《'+paths[0]+'》。','只改《投稿/春天》。','只改《其他/'+paths[1]+'》。',named+'只改《'+paths[0]+'》。']){
+      await check(focus,[a,b],request+example,false)
+      await check(focus,[a,b],'参考《'+paths[0]+'》，'+request+example,false)
+    }
+  }
+})

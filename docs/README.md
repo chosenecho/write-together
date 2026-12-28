@@ -1,17 +1,19 @@
 # 一起写作 · 文档导航
 
-[使用与升级](../README.md) · [开发约定](../AGENTS.md) · [版本变更](../CHANGELOG.md) · [发布清单](../RELEASING.md)
+## 使用
 
-所有改动先改文档，经人工逐项审核同意后再实施。现阶段只支持 DSH 官方最新 RC，测试版提前适配。
+从[使用说明](../README.md)开始。安装旧包的用户先看[升级说明](../README.md#从旧版升级)，需要恢复旧环境时看[卸载与回退](../README.md#卸载与回退)。同名稿如何点名、引用哪一段以及何时先询问，见[当前稿与委托目标](PRD.md#当前稿与委托目标)。
 
-## 按任务查现行文档
+## 实现
 
-| 任务 | 先看什么 |
-| --- | --- |
-| 判断这次请求应读取、引用还是修改哪一稿 | [产品需求](PRD.md)界定目标选择、文件范围和用户控制。 |
-| 排查同名稿、窗口绑定、保存回执、草稿恢复或撤销历史 | [架构设计](architecture.md)说明文稿身份、订阅和写入保护。 |
-| 调整分栏、选段、编辑、冲突确认或恢复提示 | [界面规范](ui-design.md)说明操作、状态与反馈。 |
-| 为缺陷找用例或补断言 | [覆盖清单](coverage.md)区分单稿与多稿验证。正文、活动稿与磁盘结果需分别核对。 |
-| 构建或验收 | 依照[测试规范](testing.md)准备依赖，运行 `npm run regression`。检查重建的编辑器、实际打包内容和[基线](../tests/regression/baseline.json)差异。 |
+按[协作约定](../AGENTS.md)开展维护。先用[产品需求](PRD.md)确认用户应得到的结果，再按[架构设计](architecture.md)追查文稿身份、保存回执和写入保护。分栏、选区与冲突提示见[界面规范](ui-design.md)。
 
-升级与回退见[旧版升级说明](../README.md#从旧版升级)。
+仓库根目录放宿主服务、客户端和编辑器源码。跨稿授权与保存恢复从[文稿服务](../service.mjs)查起。`markdown/` 负责 Markdown 编辑、排版和客户端构建。修改编辑器后用 `npm run build:editor` 重建根目录的 `bundle.js`。`locale/` 存放界面译文，`icons/` 存放插件图标。
+
+## 验证
+
+从[覆盖清单](coverage.md)定位根目录的回归用例，按[测试规范](testing.md)运行 `npm run regression`。`tests/product/` 和 `tests/helpers/` 提供面板及工作区夹具，`tests/regression/` 负责工程回归、[基线](../tests/regression/baseline.json)比较与安装包核验。要复验宿主交互，按[宿主场景](testing.md#本仓宿主场景)用 `tests/host/` 运行 `tests/scenarios/` 中的剧本。
+
+## 发版
+
+在[包清单](../package.json)核对插件版本 `version`、宿主版本 `engines.dsh` 和随包文件。按[更新记录](../CHANGELOG.md)确认本版变化，再用[发布清单](../RELEASING.md)核对候选包、回归报告和标签。

@@ -363,3 +363,40 @@ test('接近 1 MiB 的手稿订阅释放后无后台轮询，恢复记录只在�
   t.diagnostic(JSON.stringify({elapsedMs:performance.now()-start-950,writes:control.stats.writes.length,
     bytes:control.stats.writes.reduce((n,w)=>n+Buffer.byteLength(w.text),0),heapDelta:process.memoryUsage().heapUsed-heap}))
 })
+
+test('W1 同名双引用按目录区分参考与修改，交换前台稿和引用顺序不改变原生写权限',async t=>{
+  const line='同一句。'
+  for(const [source,target,title] of [
+    ['散文','投稿','春天'],['散文，初稿','投稿','春天'],['散文','投稿，终稿','春天'],
+    ['散文','投稿','投稿'],['散文','投稿','投']
+  ])for(const focus of [0,1])for(const order of [[0,1],[1,0]]){
+    const paths=[source+'/'+title+'.md',target+'/'+title+'.md']
+    const {service,rpc,run,disk,hooks,control,session}=setup()
+    t.after(()=>service.dispose())
+    const docs=[]
+    for(const [i,path] of paths.entries()){
+      control.put('/work/'+path,line+'\n尾段'+i)
+      docs.push(await rpc('openDocument',{path}))
+    }
+    const quotes=order.map(i=>'> 《'+paths[i]+'》 · '+line+'\n> [写作引用 '+docs[i].documentId+' '+docs[i].revision+' 0-4]').join('\n')
+    await rpc('submitted',{rpcId:'pair',targetId:docs[focus].documentId})
+    service.turn('s',true)
+    service.message('s',{source:{rpcId:'pair'},content:[{text:quotes+'\n参考'+source+'版的语气，只改'+target+'版这一段。'}]})
+    const state=await run('state')
+    const invoke=(name,path)=>{
+      const exec={agent:{session},name,arguments:{file_path:path},token:Symbol()}
+      return hooks.get('tools/execute')[0](exec,async()=>{
+        const file='/work/'+path
+        const version=name==='read'?control.files.get(file).version:control.put(file,disk(path).replace(line,'修改。'))
+        hooks.get('fs/observed')[0](file,{kind:'present',version},exec)
+        return {isError:false}
+      })
+    }
+    for(const path of paths)await invoke('read',path)
+    await assert.rejects(invoke('edit',paths[0]),/参考稿/)
+    assert.equal(state.active_document_id,docs[1].documentId)
+    assert.equal(state.path,paths[1])
+    await invoke('edit',paths[1])
+    assert.deepEqual(paths.map(path=>disk(path)),[line+'\n尾段0','修改。\n尾段1'])
+  }
+})

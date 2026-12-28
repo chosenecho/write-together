@@ -1,5 +1,6 @@
 """Isolated DSH Web host on this machine: fresh profile, packed plugins, loopback-only network."""
 import base64
+import errno
 import hashlib
 import json
 import os
@@ -23,8 +24,13 @@ TOKEN = re.compile(r'http://127\.0\.0\.1:(\d+)/\?token=([\w-]+)')
 def free_port(first):
     for port in range(first, first + 200):
         with socket.socket() as s:
-            if s.connect_ex(('127.0.0.1', port)) != 0:
-                return port
+            try:
+                s.bind(('127.0.0.1', port))
+            except OSError as error:
+                if error.errno not in (errno.EADDRINUSE, errno.EACCES, getattr(errno, 'WSAEACCES', errno.EACCES)):
+                    raise
+                continue
+            return s.getsockname()[1]
     raise RuntimeError('no free port')
 
 
@@ -115,8 +121,8 @@ class Host:
         baseURL: {self.model_url}
         models:
           - id: tt-model
-            contextWindow: 131072
-            maxTokens: 2048
+            contextWindow: 262144
+            maxTokens: 131072
             input: [text, image]
 - id: working-directory-context
   disabled: true

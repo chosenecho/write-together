@@ -90,6 +90,14 @@
     ],
     "documents.test.mjs": [
       "AI 原位填写主动保存的空稿，先输入再清空仍拒绝迟到起稿，重发只写一次",
+      "W1 同名双引用仅有参考措辞而目标不明时，两稿都不随前台获准写入",
+      "W1 同名双引用的目录称呼无法唯一对应时先澄清，不按当前稿授权",
+      "W1 完整路径点名不被正文中的跨稿示例拦截，目标冲突或残缺时仍须确认",
+      "W1 明确完整路径优先于附带的有效参考引用，失效引用不授权",
+      "W2 普通保存落盘后丢回执，重开核对原字节并解除对应未决，零次补写",
+      "W2 正文或字节格式不符、版本不明、目标或稿件身份不符均保留未决",
+      "W3 再次外改、手稿过期或创建失败不丢稿，副本回执未知时禁止重复创建",
+      "W3 普通保存落盘前中断又遇外改，只允许核实后的手稿独占另存，不重写原件",
       "两篇原生改稿交替读写，同轮可分别撤销，休眠恢复不串稿",
       "单稿恢复记录含待核对输入时，新视图不得另建同文件的干净副本",
       "即时与排队消息按请求身份冻结目标，提醒不改变选择，参考稿无写权限",
@@ -125,6 +133,7 @@
       "正文上限按 UTF-8 字节计算：正好 1 MiB 可创建，超过 1 字节即拒绝"
     ],
     "index.test.mjs": [
+      "W1 同名双引用按目录区分参考与修改，交换前台稿和引用顺序不改变原生写权限",
       "apply 常驻注册唯一的 writing_editor、写作提示与视图上下文",
       "apply_patch 无页面拒绝过期版本，重读、整轮修改和撤销保留手改",
       "edit 无页面拒绝过期版本，重读、整轮修改和撤销保留手改",
@@ -222,6 +231,7 @@
       "切换模式及高亮消退均不清除当前有效选区",
       "切换稿件后显示失败只上报本次成功创建的文件",
       "刷新时同一文稿的绝对路径和工作区相对路径能找到同一草稿",
+      "取消选区或选中空白后能重新定位正文",
       "另一窗口自动恢复后形成独立草稿，保存不清理原窗口",
       "另存保留原稿换行和 BOM",
       "同一行保留独立选区，手改真的重叠时禁止部分撤销",
@@ -232,7 +242,6 @@
       "排版下空替代文字图片隐藏来源，代码示例与源码保持字面量",
       "撤销历史不跨过过期文件版本，手改期间相同错误仍保留草稿",
       "版本冲突的路由错误需携带明确代码",
-      "选择取消、空白选文、切换模式与临时高亮",
       "预览同一文稿应保留尚未保存的输入，切稿保存失败不得切走"
     ],
     "release.test.mjs": [
@@ -293,16 +302,16 @@
     ]
   },
   "testSources": {
-    "client.test.mjs": "6e8a7ff042c6ca5c6a0020ae0574592f06475f473b1eed613e71f0ec565a65fa",
-    "documents.test.mjs": "119fed22bfaf14f79291ba9fa27663738cdb26f9269b11fa7fa692fbb749abba",
+    "client.test.mjs": "0f8b20d9181314ace87d2d6372e8db6c5007dde085e9fc5e939ac33b1c8ccd99",
+    "documents.test.mjs": "27219ef2dd85732617b692fb91653fed844e1a01492e1c036e6ad8e8b8c5e010",
     "files.test.mjs": "65e3eb2ce123dcef758d29eea8ac62f3a05817defb1f3a7192c319151a2d482d",
-    "index.test.mjs": "69b21b2f6826f008ec79757096724dd3cb5b07f9fe5ef7856c5d1cc8c24720e4",
+    "index.test.mjs": "099fd6ee0744699d6f10266a6a8a86c211fdcbfd4fc12efdded97cd2aad95f7d",
     "markdown.test.mjs": "b0758218aaf2fa452a3d7a4f7ee83b7198c589ea321025b595490cd227870270",
     "native.test.mjs": "e0e11a031e288001a33b77374fec86d8793072b303a1df2e16faeb572133f7ac",
     "policy.test.mjs": "d5d93ca4d964a8fffc2cd31f3263d92cb01f3528087e1a88bded19efe42b6197",
     "product-regression.test.mjs": "e2cdeac278a3041b25925f1c4785a18f5a01d65ed26014133bc1b910f8a4aba2",
-    "regression.test.mjs": "21cf84bcb2ae045c2e41a4224e8e571e82a54b320e7f95db4194155482be342f",
-    "release.test.mjs": "4182defeac2cd4ad3a2f7fc24bd3144165a654a3c1b8b21b135bb934f520498f",
+    "regression.test.mjs": "4670cfe00bf3016262a6b11857948f3361f8fa97ed0fc1563312cc7de768b343",
+    "release.test.mjs": "ec2bcdcc6fd674057de4c424cd6ca3a2fb96c25fb141905e2ec1cd52ea9d0566",
     "replica.test.mjs": "ea9939d0aa7a8938d38763cd1c923faef4c08cf98a12b256bfa270b0d91327ef",
     "tests/check-plugin.mjs": "981397004b46e0e0f03f1f3813da6a857626a6fbf5fbf8663039ec62d5d40a24",
     "tests/helpers/client-harness.mjs": "d52da680d9fab8dac6bd5f146b9d49187bdcb9a303fcad18bc75e5bab50be5cb",

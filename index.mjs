@@ -22,7 +22,11 @@ export default class Writing extends TypertRemoteService {
         revision:z.string(),pending:z.string().optional(),hidden:z.boolean(),
         fresh:z.boolean().optional(),automatic:z.boolean().optional(),pristine:z.boolean().optional(),
         previous:z.string().optional(),operation:z.string().optional(),
-        intentId:z.string().optional(),intentHash:z.string().optional()
+        intentId:z.string().optional(),intentHash:z.string().optional(),
+        pendingSave:z.object({
+          binding:z.string(),version:z.string(),revision:z.string(),
+          digest:z.string(),bom:z.string(),eol:z.string()
+        }).optional()
       })}}
     }))
     this.books=new Manuscripts(this.ctx,domain.table('sessions'),dshCachePath('dsh-writing','history'))

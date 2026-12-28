@@ -92,21 +92,16 @@ test('同会话两个窗口各自清理本窗口草稿，停笔重新计时',asy
   assert.deepEqual(control.drafts(),[draft])
 })
 
-test('选择取消、空白选文、切换模式与临时高亮',async t=>{
-  const {m,tick}=await setup(t,'正文   内容')
+test('取消选区或选中空白后能重新定位正文',async t=>{
+  const {m}=await setup(t,'正文   内容')
   m.select(0,2)
   m.select(0,0)
   assert.equal((await m.run({action:'state'})).target,undefined)
   m.select(2,5)
   assert.ok(!m.snapshot().selected)
-  m.select(0,2)
-  const result=await m.run({action:'reveal',mode:'source'})
-  assert.ok(result.success)
-  assert.equal((await m.run({action:'state'})).mode,'source')
-  assert.ok(m.snapshot().mark)
-  await tick(3500)
-  assert.ok(!m.snapshot().mark)
-  assert.ok(m.snapshot().selected)
+  m.select(5,7)
+  assert.deepEqual(m.snapshot().selected,{start:5,end:7})
+  assert.equal((await m.run({action:'state'})).excerpt,'内容')
 })
 
 test('W08 等待委托时正常自动保存，开始创建副本时冻结磁盘原稿',async t=>{

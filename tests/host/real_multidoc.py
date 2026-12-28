@@ -28,7 +28,6 @@ class LiveHost(Host):
         patch.write_text(
             patch.read_text("utf8")
             .replace("tt-model", os.environ["WRITING_REAL_MODEL"])
-            .replace("maxTokens: 2048", "maxTokens: 8192")
             # A disposable Web profile still shares the user's physical desktop.
             + "- id: ui-cua\n  disabled: true\n- id: cua-runtime\n  disabled: true\n",
             "utf8",
