@@ -126,7 +126,7 @@ test('WP02 同名双稿交错保存，迟到回执与重放不抢标签、不确
 
 test('WP03 同名同句选第二处，复制、跨稿引用和中英切换保留来源与完整选文',async t=>{
   const ws=workspace(t),host=panel(t,ws)
-  assert.ok(host.slots.has('conversation.composer.dock'))
+  assert.equal(host.slots.has('conversation.composer.dock'),false)
   assert.ok(host.slots.has('conversation.input.left'))
   assert.equal(host.slots.has('conversation.chat.turnTail'),false)
   const sentence='雨落在窗前，屋檐下的人仍然等着那一班车。🌧️'

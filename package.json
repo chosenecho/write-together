@@ -1,7 +1,7 @@
 {
   "icon": "./icons/icon.png",
   "name": "dsh-writing-together",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "description": "Ask AI for a first draft or select a passage to polish. Edit the text yourself and undo AI changes separately.",
   "repository": "github:ChosenEcho/write-together",
   "homepage": "https://github.com/ChosenEcho/write-together",

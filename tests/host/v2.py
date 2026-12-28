@@ -179,6 +179,7 @@ def exercise(p, host, model, out, evidence):
     button("引用").click()
     p.keyboard.insert_text("Ω")
     p.wait_for_timeout(450)
+    expect(p.locator("summary").filter(has_text="定位原文")).to_have_count(0)
     screen("quoted")
     composer = (
         p.locator("[contenteditable=true]:visible")
@@ -207,10 +208,8 @@ def exercise(p, host, model, out, evidence):
     screen("english-picker")
     p.keyboard.press("Escape")
     expect(p.get_by_role("textbox", name="Manuscript text")).to_be_focused()
-    p.locator("summary").filter(has_text="Locate passage").first.click()
-    button("Locate passage").click()
-    expect(p.locator(".kw-pane:visible .wm-hit")).to_contain_text("delta")
-    screen("quote-location")
+    expect(p.locator("summary").filter(has_text="Locate passage")).to_have_count(0)
+    expect(button("Locate passage")).to_have_count(0)
     assert not evidence["errors"]
     evidence["status"] = "PASS"
 

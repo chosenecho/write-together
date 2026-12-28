@@ -311,7 +311,7 @@
     "markdown.test.mjs": "b0758218aaf2fa452a3d7a4f7ee83b7198c589ea321025b595490cd227870270",
     "native.test.mjs": "e0e11a031e288001a33b77374fec86d8793072b303a1df2e16faeb572133f7ac",
     "policy.test.mjs": "d5d93ca4d964a8fffc2cd31f3263d92cb01f3528087e1a88bded19efe42b6197",
-    "product-regression.test.mjs": "dd2f2144fa5a7a4602a55952ce5bc3d206f334d539f1b2beac95952d7d89215f",
+    "product-regression.test.mjs": "f205a9aaee2e961f6da64e31991a2f13d04765818262addb6dfc38d2002549b6",
     "regression.test.mjs": "4670cfe00bf3016262a6b11857948f3361f8fa97ed0fc1563312cc7de768b343",
     "release.test.mjs": "62a71705104516f71c0b0bf4ec5aff65dbf83091d67707a7ca03b683b1a013b2",
     "replica.test.mjs": "ea9939d0aa7a8938d38763cd1c923faef4c08cf98a12b256bfa270b0d91327ef",

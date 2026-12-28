@@ -891,16 +891,11 @@ export function createClient(require, makeEditor=createEditor, window=globalThis
         }
       }
       const inputActions={insertQuote:(text,summary)=>{
-        const {selected,composing,path,fresh,text:body}=m.snapshot()
+        const {selected,composing}=m.snapshot()
         if(!tab.visible||!m.visible()||composing||!selected||selected.start===selected.end)return false
         const marker=text.slice(text.lastIndexOf('\n')+1)
         if(!marker.endsWith(' '+m.revision()+' '+selected.start+'-'+selected.end+']'))return false
         if(!props.inputActions?.insertQuote(text,summary))return false
-        if(!sources.has(sid))sources.set(sid,new Map())
-        const entries=sources.get(sid)
-        entries.set(marker,{id,path,fresh,revision:m.revision(),start:selected.start,raw:body.slice(selected.start,selected.end),preview:summary.detail})
-        if(entries.size>24)entries.delete(entries.keys().next().value)
-        changed()
         if(side.isFullscreen?.()){
           returnTo.set(sid,id)
           side.exitFullscreen()
@@ -929,7 +924,7 @@ export function createClient(require, makeEditor=createEditor, window=globalThis
       const {path}=useSyncExternalStore(m.subscribe,m.snapshot)
       return h('span',{title:path},path.split(/[\\/]/).pop()||t('writing'))
     })
-    const focusBySession=new Map(),pendingFocus=new Map(),returnTo=new Map(),sources=new Map()
+    const focusBySession=new Map(),pendingFocus=new Map(),returnTo=new Map()
     function focus(sid,id){focusBySession.set(sid,id)}
     // The input slot supplies send events only. Never mount a control in the composer.
     function SubmissionObserver({sessionId:sid,useSession,useInput}){
@@ -972,48 +967,6 @@ export function createClient(require, makeEditor=createEditor, window=globalThis
       return false
     }
 
-    // Only expose locations registered by this window and still in the host draft.
-    // The host remains the sole owner of the quote chips and their removal.
-    function QuoteSources({sessionId:sid,useInput}){
-      useLanguage()
-      useSyncExternalStore(subscribe,()=>tick)
-      const draft=useInput(s=>s.draft)
-      const [lost,miss]=useState('')
-      const entries=sources.get(sid)
-      if(!entries?.size||!draft)return null
-      const items=[...entries].filter(([marker])=>draft.includes(marker))
-        .sort(([a],[b])=>draft.indexOf(a)-draft.indexOf(b))
-      if(!items.length)return null
-      async function locate(marker,source){
-        const {id,revision,raw}=source
-        const m=editor(sid,id==='legacy'?undefined:id)
-        await m.refresh()
-        const {text}=m.snapshot()
-        const same=revision===m.revision()
-        const start=same?source.start:text.indexOf(raw)
-        if(start<0||!raw||text.slice(start,start+raw.length)!==raw||!same&&start!==text.lastIndexOf(raw)){
-          miss(marker);return
-        }
-        if(!await showDocument(sid,id)||m.snapshot().text!==text){miss(marker);return}
-        const mark={start,end:start+raw.length}
-        m.set({mark})
-        requestAnimationFrame(()=>m.reveal())
-        setTimeout(()=>{if(m.snapshot().mark===mark)m.set({mark:null})},1800)
-        miss('')
-      }
-      return h('div',{style:{maxHeight:'22vh',overflow:'auto',fontSize:12,overflowWrap:'anywhere'}},
-        items.map(([marker,source])=>{
-          const {id,preview}=source
-          const current=editors.get(bookKey(sid,id==='legacy'?undefined:id))?.snapshot()
-          const name=displayPath(current?.path?current:source)
-          return h('details',{key:marker},
-            h('summary',{style:{cursor:'pointer'}},name,' · ',t('locate')),
-            h('div',{style:{whiteSpace:'pre-wrap'}},preview),
-            h(Button,{onClick:()=>locate(marker,source)},t('locate')),
-            lost===marker&&h('span',{role:'status'},t('lost')))
-        }))
-    }
-    if(remote)slot('conversation.composer.dock',{id:key},QuoteSources)
     if(remote)slot('conversation.input.left',{id:key},SubmissionObserver)
     function Entry({sessionId,useSessionStatus}) {
       const running=useSessionStatus(status=>status.get(sessionId)?.running)

@@ -4,7 +4,6 @@ export const dictionary={
     "restoredDirty": "已恢复草稿，尚未保存",
     "copyHint": "另存为 {name} 并打开",
     "copyDirty": "另存为 {name} 并打开。未保存的改动将保留在副本中。",
-    "locate": "定位原文",
     "checkDraft": "请先核对恢复稿",
     "menu": "文稿更多操作",
     "open": "打开文稿",
@@ -139,7 +138,6 @@ export const dictionary={
     "returnWriting": "返回写作",
     "stashError": "本地暂存不可用",
     "checkFiles": "请核对 {files}，不会自动删除文件。",
-    "lost": "原文已变化，请重新选取",
     "undone": "已撤销 AI 修改",
     "redone": "已重做 AI 修改"
   },
@@ -148,7 +146,6 @@ export const dictionary={
     "restoredDirty": "Draft restored, not saved",
     "copyHint": "Save and open {name}",
     "copyDirty": "Save and open {name}. Unsaved edits will be kept in the copy.",
-    "locate": "Locate passage",
     "checkDraft": "Review the recovered draft first",
     "menu": "Manuscript options",
     "open": "Open manuscript",
@@ -283,7 +280,6 @@ export const dictionary={
     "returnWriting": "Return to writing",
     "stashError": "Local drafts unavailable",
     "checkFiles": "Check {files}. No files will be deleted automatically.",
-    "lost": "The passage changed. Select it again.",
     "undone": "AI edits undone",
     "redone": "AI edits redone"
   },
@@ -292,7 +288,6 @@ export const dictionary={
     "restoredDirty": "下書きを復元しました（未保存）",
     "copyHint": "{name} として保存して開く",
     "copyDirty": "{name} として保存して開きます。未保存の変更はコピーに残ります。",
-    "locate": "元の箇所に移動",
     "checkDraft": "先に復元した下書きを確認してください",
     "menu": "原稿のオプション",
     "open": "原稿を開く",
@@ -427,7 +422,6 @@ export const dictionary={
     "returnWriting": "執筆に戻る",
     "stashError": "ローカルの下書きを利用できません",
     "checkFiles": "{files} を確認してください。ファイルは自動削除されません。",
-    "lost": "文章が変わりました。再度選択してください。",
     "undone": "AI の編集を元に戻しました",
     "redone": "AI の編集をやり直しました"
   },
@@ -436,7 +430,6 @@ export const dictionary={
     "restoredDirty": "Borrador recuperado, sin guardar",
     "copyHint": "Guardar y abrir {name}",
     "copyDirty": "Guardar y abrir {name}. Los cambios sin guardar se conservarán en la copia.",
-    "locate": "Localizar fragmento",
     "checkDraft": "Revisa primero el borrador recuperado",
     "menu": "Opciones del manuscrito",
     "open": "Abrir manuscrito",
@@ -571,7 +564,6 @@ export const dictionary={
     "returnWriting": "Volver a escribir",
     "stashError": "Borradores locales no disponibles",
     "checkFiles": "Revisa {files}. No se eliminará ningún archivo automáticamente.",
-    "lost": "El fragmento cambió. Vuelve a seleccionarlo.",
     "undone": "Cambios de la IA deshechos",
     "redone": "Cambios de la IA rehechos"
   },
@@ -580,7 +572,6 @@ export const dictionary={
     "restoredDirty": "Brouillon restauré, non enregistré",
     "copyHint": "Enregistrer et ouvrir {name}",
     "copyDirty": "Enregistrer et ouvrir {name}. La copie conservera les modifications non enregistrées.",
-    "locate": "Localiser le passage",
     "checkDraft": "Vérifiez d’abord le brouillon récupéré",
     "menu": "Options du manuscrit",
     "open": "Ouvrir un manuscrit",
@@ -715,7 +706,6 @@ export const dictionary={
     "returnWriting": "Reprendre la rédaction",
     "stashError": "Brouillons locaux indisponibles",
     "checkFiles": "Vérifiez {files}. Aucun fichier ne sera supprimé automatiquement.",
-    "lost": "Le passage a changé. Sélectionnez-le à nouveau.",
     "undone": "Modifications de l’IA annulées",
     "redone": "Modifications de l’IA rétablies"
   },
@@ -724,7 +714,6 @@ export const dictionary={
     "restoredDirty": "Entwurf wiederhergestellt, ungespeichert",
     "copyHint": "{name} speichern und öffnen",
     "copyDirty": "{name} speichern und öffnen. Ungespeicherte Änderungen bleiben in der Kopie erhalten.",
-    "locate": "Textstelle finden",
     "checkDraft": "Prüfe zuerst den wiederhergestellten Entwurf",
     "menu": "Manuskriptoptionen",
     "open": "Manuskript öffnen",
@@ -859,7 +848,6 @@ export const dictionary={
     "returnWriting": "Zurück zum Schreiben",
     "stashError": "Lokale Entwürfe nicht verfügbar",
     "checkFiles": "Prüfe {files}. Es werden keine Dateien automatisch gelöscht.",
-    "lost": "Die Textstelle wurde geändert. Markiere sie erneut.",
     "undone": "KI-Änderungen rückgängig gemacht",
     "redone": "KI-Änderungen wiederholt"
   },
@@ -868,7 +856,6 @@ export const dictionary={
     "restoredDirty": "Черновик восстановлен, но не сохранён",
     "copyHint": "Сохранить и открыть {name}",
     "copyDirty": "Сохранить и открыть {name}. Несохранённые правки останутся в копии.",
-    "locate": "Найти фрагмент",
     "checkDraft": "Сначала проверьте восстановленный черновик",
     "menu": "Параметры рукописи",
     "open": "Открыть рукопись",
@@ -1003,7 +990,6 @@ export const dictionary={
     "returnWriting": "Вернуться к тексту",
     "stashError": "Локальные черновики недоступны",
     "checkFiles": "Проверьте {files}. Файлы не удаляются автоматически.",
-    "lost": "Фрагмент изменился. Выделите его заново.",
     "undone": "Правки ИИ отменены",
     "redone": "Правки ИИ повторены"
   },
@@ -1012,7 +998,6 @@ export const dictionary={
     "restoredDirty": "Rascunho restaurado, ainda não salvo",
     "copyHint": "Salvar e abrir {name}",
     "copyDirty": "Salvar e abrir {name}. As alterações não salvas serão mantidas na cópia.",
-    "locate": "Localizar trecho",
     "checkDraft": "Confira primeiro o rascunho recuperado",
     "menu": "Opções do manuscrito",
     "open": "Abrir manuscrito",
@@ -1147,7 +1132,6 @@ export const dictionary={
     "returnWriting": "Voltar à escrita",
     "stashError": "Rascunhos locais indisponíveis",
     "checkFiles": "Confira {files}. Nenhum arquivo será excluído automaticamente.",
-    "lost": "O trecho mudou. Selecione-o novamente.",
     "undone": "Alterações da IA desfeitas",
     "redone": "Alterações da IA refeitas"
   }
