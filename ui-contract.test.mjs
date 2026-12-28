@@ -510,12 +510,16 @@ test('宿主工具栏、菜单与副本弹窗保留定位和焦点', async () =>
 })
 
 test('简体中文和英文词典的键、具名参数及客户端注入契约一致',async()=>{
-  const {dictionary:{zh,en}}=await import('./ui.mjs')
+  const {dictionary}=await import('./ui.mjs')
   const params=value=>value.match(/\{\w+\}/g)?.sort()??[]
-  assert.deepEqual(Object.keys(en).sort(),Object.keys(zh).sort())
-  for(const key of Object.keys(zh)){
-    assert.ok(en[key].trim()&&zh[key].trim(),key)
-    assert.deepEqual(params(en[key]),params(zh[key]),key)
+  const languages=['zh','en','ja','es','fr','de','ru','pt']
+  assert.deepEqual(Object.keys(dictionary),languages)
+  for(const words of Object.values(dictionary)){
+    assert.deepEqual(Object.keys(words).sort(),Object.keys(dictionary.zh).sort())
+    for(const [key,value] of Object.entries(words)){
+      assert.ok(value.trim(),key)
+      assert.deepEqual(params(value),params(dictionary.zh[key]),key)
+    }
   }
   const {default:pkg}=await import('./package.json',{with:{type:'json'}})
   assert.ok(pkg.dsh.client.inject.includes('@deepseek-ai/dsh-client-locale'))

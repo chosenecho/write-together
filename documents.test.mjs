@@ -409,8 +409,9 @@ test('自动识别稿名、引用和参考关系，比较时保护两稿',async 
 test('暂存另存按原稿 ID 生成独立恢复稿，不替换来源，重试只产生一份',async t=>{
   const {rpc,open,control}=setup(t)
   const {documentId}=await open('B/story.md')
-  const rescue=()=>rpc('rescue',{documentId,path:'B/story.md',text:'中断的组词',id:'recover'})
+  const rescue=()=>rpc('rescue',{documentId,path:'B/story.md',text:'中断的组词',id:'recover',locale:'fr'})
   const result=await rescue()
+  assert.match(result.path,/^B\/story-restauré-\d+\.md$/)
   assert.notEqual(result.documentId,documentId)
   assert.deepEqual(await rescue(),result)
   assert.equal(control.files.get('/work/'+result.path).text,'中断的组词')

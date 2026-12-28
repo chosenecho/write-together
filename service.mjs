@@ -5,7 +5,7 @@ import {hash,randomUUID} from 'node:crypto'
 import {mkdir,readFile,unlink,writeFile} from 'node:fs/promises'
 import {join,isAbsolute,relative} from 'node:path'
 import {tmpdir} from 'node:os'
-import {createEditor,untitled} from './editor.mjs'
+import {createEditor,untitled,copySuffix} from './editor.mjs'
 import {document,localRoot,namedPath,renameFile} from './files.mjs'
 
 // Keep one copy of a revision shared by successive full replacements.
@@ -309,7 +309,7 @@ export class Manuscripts {
     if(!rename&&s.fresh)throw Error('请先保存新稿')
     if(rename && s.dirty&&!s.fresh&&!await m.save())throw Error(m.snapshot().status)
     const current=m.snapshot()
-    const filename=namedPath('',a.name??(leaf.slice(0,-ext.length)+(a.locale==='en'?'-copy':'-副本')),ext)
+    const filename=namedPath('',a.name??(leaf.slice(0,-ext.length)+copySuffix(a.locale)),ext)
     const path=a.destination??(a.folder!==undefined&&(!rename||s.fresh)?namedPath(a.folder,filename,ext):
       (folder?folder+'/':'')+filename)
     if(rename&&untitled(path))throw Error(namingPrompt)
@@ -878,7 +878,7 @@ export class Manuscripts {
         const b=await this.load(sid,a.documentId)
         const s=b.m.snapshot()
         if(!s.path||typeof a.text!=='string'||s.path!==a.path)throw Error('请重新选择暂存')
-        const path=await this.available(b.root,s.path.replace(/(\.[^.]+)$/,'-恢复-'+Date.now()+'$1'),true)
+        const path=await this.available(b.root,s.path.replace(/(\.[^.]+)$/,copySuffix(a.locale,true)+'-'+Date.now()+'$1'),true)
         await this.createVerified({sid,root:b.root},path,s.bom+a.text.replace(/\n/g,s.eol))
         const copy=await this.openDocument(sid,path)
         return {documentId:copy.documentId,path}

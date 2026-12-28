@@ -105,6 +105,13 @@ export function mapSelection(old,text,start,end) {
     return {start:start+pos-a,end:end+pos-a}
 }
 
+export function copySuffix(locale='zh',recovered=false){
+  const suffix=recovered
+    ? {zh:'-恢复',en:'-recovered',ja:'-復元',es:'-recuperado',fr:'-restauré',de:'-wiederhergestellt',ru:'-восстановлено',pt:'-recuperado'}
+    : {zh:'-副本',en:'-copy',ja:'-コピー',es:'-copia',fr:'-copie',de:'-Kopie',ru:'-копия',pt:'-cópia'}
+  return Object.hasOwn(suffix,locale)?suffix[locale]:suffix.en
+}
+
 export function untitled(path){
   return /(?:^|[\\/])(?:未命名|Untitled)(?: \(\d+\))?(?:\.(?:md|txt))?$/i.test(path?.trim()??'')
 }
@@ -491,7 +498,7 @@ export function createEditor(sessionId, env=globalThis) {
     if(!text.trim()) return feedback('请先选中文字')
     const quoted=range(start,end)
     // The editor owns the target. Only selected prose goes into chat.
-    const segments=new Intl.Segmenter(undefined,{granularity:'grapheme'})
+    const segments=new Intl.Segmenter('en',{granularity:'grapheme'})
     let preview='',count=0
     for(const {segment} of segments.segment(text.trim().replace(/\s+/gu,' '))) {
       if(++count>16){preview+='…';break}

@@ -238,6 +238,11 @@ async function conflicted(t){
 test('WP05 冲突后切换语言、比较和取消丢弃，新建独立草稿后仍能恢复原稿',async t=>{
   const {ws,host,view,documentId}=await conflicted(t)
   const writes=ws.stats.writes.length
+  for(const [lang,paused] of Object.entries({ja:'自動保存を一時停止中',fr:'Enregistrement auto en pause',es:'Guardado automático en pausa',de:'Autospeichern pausiert',ru:'Автосохранение приостановлено',pt:'Salvamento automático pausado'})){
+    host.language(lang)
+    assert.equal(status(view),paused)
+    assert.equal(ws.stats.writes.length,writes)
+  }
   host.language('en')
   assert.equal(status(view),'Autosave paused')
   assert.equal(view.button('Save').disabled,true)
@@ -620,4 +625,51 @@ test('WP17 TXT 改名只更新路径，保留原页手改历史，撤销重做�
   await step(true)
   assert.equal(view.body().value,'原稿加一句')
   assert.equal(ws.read(path),'原稿加一句')
+})
+
+test('八语只切换草稿显示名，用户命名与自动保存、另存副本相互独立',async t=>{
+  const ws=workspace(t),host=panel(t,ws)
+  const {documentId}=await ws.rpc('newDraft',{extension:'.txt',locale:'ja'})
+  const view=await mount(host,documentId)
+  const snapshot=async()=>(await ws.rpc('snapshot',{documentId})).state
+  const original=(await snapshot()).path
+  view.type('未保存 · essay')
+  await drain()
+  for(const [lang,label] of Object.entries({zh:'未命名',en:'Untitled',ja:'無題',fr:'Sans titre',es:'Sin título',de:'Ohne Titel',ru:'Без названия',pt:'Sem título'})){
+    host.language(lang)
+    assert.equal(view.title().text,'● '+label+'.txt')
+    assert.equal(view.body().value,'未保存 · essay')
+    t.mock.timers.tick(1500)
+    await drain()
+    const state=await snapshot()
+    assert.equal(state.path,original)
+    assert.ok(state.fresh&&state.dirty)
+    assert.equal(ws.stats.writes.length,0)
+  }
+  host.language('fr')
+  view.click('Ouvrir un manuscrit')
+  await drain()
+  view.click('← Retour à Sans titre.txt')
+  view.click('Enregistrer')
+  const field=view.find(n=>n['aria-label']==='Nom du manuscrit')
+  field.onChange({target:{value:'Sans titre'}})
+  host.language('de')
+  const renamed=view.find(n=>n['aria-label']==='Manuskriptname')
+  assert.equal(renamed.value,'Sans titre')
+  renamed.onKeyDown(key('Enter'))
+  await drain()
+  assert.equal(ws.read('Sans titre.txt'),'未保存 · essay')
+  host.language('ja')
+  assert.equal(view.title().text,'Sans titre.txt')
+  view.type('第二版')
+  await drain()
+  t.mock.timers.tick(1500)
+  await drain()
+  assert.equal(ws.read('Sans titre.txt'),'第二版')
+  host.language('fr')
+  view.click('Plus')
+  view.click('Enregistrer une copie')
+  await drain()
+  assert.equal(ws.read('Sans titre-copie.txt'),'第二版')
+  assert.equal(ws.read('Sans titre.txt'),'第二版')
 })

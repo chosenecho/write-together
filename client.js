@@ -1,6 +1,6 @@
 import {dictionary,statusKeys} from './ui.mjs'
 import {connect,replica} from './replica.mjs'
-import {createEditor,mapSelection,untitled} from './editor.mjs'
+import {createEditor,mapSelection,untitled,copySuffix} from './editor.mjs'
 import * as WritingMarkdown from './markdown/editor.mjs'
 
 export function createClient(require, makeEditor=createEditor, window=globalThis.window,remote) {
@@ -11,7 +11,7 @@ export function createClient(require, makeEditor=createEditor, window=globalThis
   const {Button='button',Input='input',Menu,Modal,Tooltip}=ui??{}
   const primary={className:'kw-primary',...(Button!=='button'&&{variant:'primary'})}
   let locale,translate
-  const lang=()=>locale?.getSnapshot().active?.startsWith('zh')||!locale?'zh':'en'
+  const lang=()=>locale?.getSnapshot().active??'zh'
   const t=(key,params={})=>translate?.(key,params)??dictionary[lang()][key].replace(/\{(\w+)\}/g,(_,k)=>params[k])
   const useLanguage=()=>{if(locale)useSyncExternalStore(fn=>locale.subscribe(fn),lang)}
   function message(value){
@@ -30,6 +30,10 @@ export function createClient(require, makeEditor=createEditor, window=globalThis
     if(/文稿名称|具体名称/.test(value))return t('invalid')
     if(/权限|EACCES|denied/i.test(value))return t('denied')
     return !remote?value:t('failed')
+  }
+  // Never use the translated draft label as a file path or a save condition.
+  function displayPath({path,fresh}){
+    return fresh&&untitled(path)?path.replace(/(?:未命名|Untitled)(?!.*[\\/])/i,t('untitled')):path
   }
   function countText(text){
     const count=Array.from(text.replace(/\s/g,'')).length
@@ -74,7 +78,7 @@ export function createClient(require, makeEditor=createEditor, window=globalThis
       ...actions.slice(0,2),{id:'rename',label:t('rename')},
       ...(!s.fresh?[actions[2]]:[])
     ].map(a=>({...a,label:h('span',{ref:labelMenu,title:a.id==='copy'?t(s.dirty?'copyDirty':'copyHint',{name:defaultCopy()}):undefined},a.label)})):menuItems
-    function defaultCopy(){return s.path.replace(/(\.[^.]+)$/,lang()==='en'?'-copy$1':'-副本$1')}
+    function defaultCopy(){return s.path.replace(/(\.[^.]+)$/,copySuffix(lang())+'$1')}
     const openPanel=(kind,button)=>{if(page){setPanel(null);void page.act(kind);return}returnFocus.current=button??trigger.current;setError('');setPath(kind==='copy'?defaultCopy():'');setPanel(kind)}
     const closePanel=()=>{setPanel(null);setTimeout(()=>(returnFocus.current??trigger.current)?.focus(),0)}
     useLayoutEffect(()=>{if(!Modal&&panel&&panel!=='menu')field.current?.focus()},[panel])
@@ -130,6 +134,7 @@ export function createClient(require, makeEditor=createEditor, window=globalThis
       h('style',null,`
         .ka-writing-label{white-space:nowrap}
         @container writingbar (max-width: 480px){.ka-writing-label{display:none}}
+        @container writingbar (max-width: 1040px){.kw-history-tools .ka-writing-label{display:none}}
         @container writingbar (max-width: 740px){.ka-writing-label{display:none}}
         .kw-pane [role=group]{background:var(--dsw-alias-interactive-bg-hover);border-radius:9px;padding:2px}
         .kw-pane [role=group] [aria-pressed=true]{background:var(--dsw-alias-bg-layer-1)!important;box-shadow:0 1px 3px #0002}
@@ -152,7 +157,7 @@ export function createClient(require, makeEditor=createEditor, window=globalThis
         @media (hover:hover){.ka-writing-quote button:hover:not(:disabled){background:var(--dsw-alias-button-floating-hover)}}
         .ka-writing-quote button:disabled{opacity:.6;cursor:default}
       `),
-      h('div',{style:{display:'flex'}},
+      h('div',{className:['zh','en','ja'].includes(lang())?undefined:'kw-history-tools',style:{display:'flex'}},
         item(t('undo'),'M9 5 3 11l6 6 M3 11h12a6 6 0 0 1 6 6v2',()=>m.history('undo'),locked||s.review||s.nativeConflict||!s.canUndo),
         item(t('redo'),'M15 5l6 6-6 6 M21 11H9a6 6 0 0 0-6 6v2',()=>m.history('redo'),locked||s.review||s.nativeConflict||!s.canRedo)),
       // SegmentedControl renders tabs. W02 and reread scenarios require pressed buttons.
@@ -229,7 +234,7 @@ export function createClient(require, makeEditor=createEditor, window=globalThis
     return h('div',{className:'kw-recovery kw-warning','aria-label':t('recovery'),role:'region'},
       h('div',{style:{width:'100%',overflowWrap:'anywhere'},role:'status'},
         h('strong',null,s.nativeConflict?t('conflict'):candidate?t('found'):t('restored')),
-        h('div',null,s.path,' · ',s.nativeConflict?t('below'):candidate?t('unchanged'):t('replaceNotice'))),
+        h('div',null,displayPath(s),' · ',s.nativeConflict?t('below'):candidate?t('unchanged'):t('replaceNotice'))),
       candidate&&h('select',{'aria-label':t('chooseDraft'),style:{width:'100%',color:'inherit',background:'var(--dsw-alias-bg-layer-1)'},value:candidate.key,
         onChange:e=>m.set({recoveryConflict:s.drafts.find(d=>d.key===e.target.value)})},
         s.drafts.map((d,i)=>h('option',{key:d.key,value:d.key},(i+1)+' · '+new Date(d.updatedAt).toLocaleString(lang())+' · '+(d.text.slice(0,32)||t('blank'))))),
@@ -455,7 +460,7 @@ export function createClient(require, makeEditor=createEditor, window=globalThis
 .kw-recovery button{border:1px solid var(--dsw-alias-border-l2);padding:4px 9px}
 `),
       s.path&&h(Toolbar,{m,s,page}),
-      page&&s.path&&h('small',{className:'kw-location',title:s.path},s.path),
+      page&&s.path&&h('small',{className:'kw-location',title:displayPath(s)},displayPath(s)),
       page?.error&&!page.modal&&!s.error&&h('div',{role:'alert'},message(page.error)),
       page&&s.pendingPath&&(s.fresh||s.path!==s.pendingPath)&&h('div',{role:'alert',className:'kw-recovery'},
         h('span',null,t('checkFiles',{files:[...new Set([s.path,s.pendingPath])].join(' · ')})),
@@ -463,16 +468,16 @@ export function createClient(require, makeEditor=createEditor, window=globalThis
         h(Button,{disabled:page.busy,onClick:()=>page.act('acknowledge',{destination:s.pendingPath})},t('keep'))),
       page?s.path&&(s.recoveryConflict||s.nativeConflict||s.review&&!s.fresh&&s.dirty)&&h(Recovery,{page,m,s}):s.path&&(s.recoveryConflict||s.nativeConflict)&&h('div',{
         className:'kw-recovery','aria-label':t('recovery'),role:s.nativeConflict?'alert':'region'},
-        h('span',null,s.nativeConflict?s.status:'发现本地草稿，正式文件保持不变。'),
+        h('span',null,s.nativeConflict?message(s.status):t('found')),
         s.nativeConflict&&s.dirty&&h('button',{type:'button',disabled:s.busy,onClick:()=>void m.recoverStash(false)},t('restore')),
         s.nativeConflict&&s.dirty&&h('button',{type:'button',disabled:s.busy,onClick:()=>void m.discardStash()},t('discardShort')),
         !s.nativeConflict&&s.recoveryConflict&&h('select',{'aria-label':t('chooseDraft'),style:{maxWidth:'100%',color:'inherit',background:'inherit'},
           value:s.recoveryConflict.key,onChange:e=>m.set({recoveryConflict:s.drafts.find(d=>d.key===e.target.value)})},
-          s.drafts.map((d,i)=>h('option',{key:d.key,value:d.key},(i+1)+' · '+new Date(d.updatedAt).toLocaleString()+' · '+(Array.from(d.text.slice(0,36)).slice(0,16).join('')||t('blank'))))),
+          s.drafts.map((d,i)=>h('option',{key:d.key,value:d.key},(i+1)+' · '+new Date(d.updatedAt).toLocaleString(lang())+' · '+(Array.from(d.text.slice(0,36)).slice(0,16).join('')||t('blank'))))),
         !s.nativeConflict&&s.recoveryConflict&&h('button',{type:'button',onClick:()=>page?page.act('rescue'):m.recoverStash(true)},t('copyLocal')),
         !s.nativeConflict&&s.recoveryConflict&&h('button',{type:'button',onClick:()=>m.recoverStash(false)},t('restoreLocal')),
         !s.nativeConflict&&s.recoveryConflict&&h('button',{type:'button',onClick:()=>m.discardStash()},t('discardShort')),
-        s.nativeConflict&&h('button',{type:'button','aria-label':t('copyCurrent'),onClick:()=>page?page.act('rescueCurrent'):void m.open('copy',s.path.replace(/(\.[^.]+)$/,'-副本$1'))},t('copyCurrent'))),
+        s.nativeConflict&&h('button',{type:'button','aria-label':t('copyCurrent'),onClick:()=>page?page.act('rescueCurrent'):void m.open('copy',s.path.replace(/(\.[^.]+)$/,copySuffix(lang())+'$1'))},t('copyCurrent'))),
       markdown?h(MarkdownBody,{key:documentKey,m,s,inputActions,startSelection,showActions}):s.path?h('div',{style:{flex:1,minHeight:0,position:'relative',overflow:'hidden'}},
         h('div',{ref:mirror,'aria-hidden':true,style:{...paper,position:'absolute',pointerEvents:'none',color:'transparent'}},
           r&&s.text.slice(0,r.start),r&&h('mark',{ref:mark,style:{background:'light-dark(rgba(232,175,30,.30),rgba(246,193,64,.24))',color:'transparent',borderRadius:3}},
@@ -626,7 +631,8 @@ export function createClient(require, makeEditor=createEditor, window=globalThis
         m.rpc('directory').then(r=>{if(live)setInfo(r.documents.find(d=>d.id===id))}).catch(()=>{})
         return ()=>{live=false}
       },[sid,id,state.path])
-      const {path,dirty,error}=state.path?state:info??state
+      const current=state.path?state:info??state
+      const {dirty,error}=current,path=displayPath(current)
       const title=useRef(null)
       const parts=path?.split(/[\\/]/)??[]
       const siblings=tabs(sid).filter(other=>other.id!==tab.id).map(other=>{
@@ -667,7 +673,7 @@ export function createClient(require, makeEditor=createEditor, window=globalThis
       const paths=catalog?.paths??[]
       const items=paths.map(path=>({path,id:docs.find(d=>!d.fresh&&d.path===path)?.id}))
       items.push(...docs.filter(d=>d.fresh&&d.dirty||d.pending&&!paths.includes(d.path)).map(d=>({...d,recovery:true})))
-      const shown=items.filter(d=>d.path.toLowerCase().includes(query.toLowerCase()))
+      const shown=items.filter(d=>displayPath(d).toLowerCase().includes(query.toLowerCase()))
         .map(d=>({...d,opened:!!d.id&&!!find(page.sid,d.id)}))
         .sort((a,b)=>Number(!!b.recovery)-Number(!!a.recovery)||Number(b.opened)-Number(a.opened)||
           a.path.split('/').pop().localeCompare(b.path.split('/').pop(),lang(),{numeric:true})||a.path.localeCompare(b.path,lang(),{numeric:true}))
@@ -708,7 +714,7 @@ export function createClient(require, makeEditor=createEditor, window=globalThis
           .kw-library small{display:block;color:var(--dsw-alias-label-secondary);font-size:12px;margin-top:4px;max-width:100%;overflow-wrap:anywhere;white-space:normal}
           .kw-library button span{overflow-wrap:anywhere;white-space:normal}
         `),
-        h('div',{style:row},page.id&&button(t('back',{name:origin.path}),page.back),
+        h('div',{style:row},page.id&&button(t('back',{name:displayPath(origin)}),page.back),
           h('div',{style:{marginLeft:'auto'}},button(t('create'),()=>page.act('create'),{...primary,disabled:page.busy||catalog===false}))),
         page.id&&origin.error&&h('small',{role:'alert'},message(origin.status)),
         h('div',{style:{...row,justifyContent:'space-between'}},h('h2',null,t('library')),button(t('refresh'),refresh)),
@@ -728,12 +734,12 @@ export function createClient(require, makeEditor=createEditor, window=globalThis
         (catalog===false||catalog?.partial)&&h('div',{role:'alert'},catalog?t('partial'):t('workspaceError'),button(t('retry'),refresh)),
         catalog===null?t('loading'):catalog&&!shown.length?query?h('div',null,t('none'),button(t('clear'),()=>filter(''))):t('noFiles'):null,
         h('div',{className:'kw-drafts',id:listId,role:'listbox','aria-label':t('library')},shown.slice(0,limit).map((d,i)=>{
-          const parts=d.path.split('/'),name=parts.pop()
+          const parts=displayPath(d).split('/'),name=parts.pop()
           const error=failed===d.path&&page.error
           return h('div',{key:d.id||d.path,role:'presentation'},
             d.recovery&&!i&&h('strong',null,t('drafts')),
             !d.recovery&&shown[i-1]?.recovery&&h('strong',null,t('library')),
-            h('button',{type:'button',role:'option',id:listId+'-'+i,'aria-selected':index===i,title:d.path,disabled:page.busy,'data-current':index===i,onClick:()=>select(d)},
+            h('button',{type:'button',role:'option',id:listId+'-'+i,'aria-selected':index===i,title:displayPath(d),disabled:page.busy,'data-current':index===i,onClick:()=>select(d)},
               h('span',null,name,h('small',null,d.preview||parts.join(' / ')||t('root'))),
               h('small',null,d.pending?t('pending'):d.id&&d.id===page.id?t('current'):d.recovery?t('continue'):d.opened?t('opened'):'')),
             error&&h('div',{role:'alert'},openError(name,error),button(t('reload'),refresh)))
@@ -855,7 +861,7 @@ export function createClient(require, makeEditor=createEditor, window=globalThis
           else if(kind==='create')target=(await m.rpc('newDraft',{locale:lang()})).documentId
           else if(kind==='rescue'||kind==='rescueCurrent'){
             const {recoveryConflict:stash,text,path}=m.snapshot()
-            const copy=await m.rpc('rescue',{path,text:kind==='rescue'?stash.text:text})
+            const copy=await m.rpc('rescue',{path,locale:lang(),text:kind==='rescue'?stash.text:text})
             if(kind==='rescue'&&m.snapshot().recoveryConflict===stash)await m.discardStash()
             target=copy.documentId
           }
@@ -885,14 +891,14 @@ export function createClient(require, makeEditor=createEditor, window=globalThis
         }
       }
       const inputActions={insertQuote:(text,summary)=>{
-        const {selected,composing,path,text:body}=m.snapshot()
+        const {selected,composing,path,fresh,text:body}=m.snapshot()
         if(!tab.visible||!m.visible()||composing||!selected||selected.start===selected.end)return false
         const marker=text.slice(text.lastIndexOf('\n')+1)
         if(!marker.endsWith(' '+m.revision()+' '+selected.start+'-'+selected.end+']'))return false
         if(!props.inputActions?.insertQuote(text,summary))return false
         if(!sources.has(sid))sources.set(sid,new Map())
         const entries=sources.get(sid)
-        entries.set(marker,{id,path,revision:m.revision(),start:selected.start,raw:body.slice(selected.start,selected.end),preview:summary.detail})
+        entries.set(marker,{id,path,fresh,revision:m.revision(),start:selected.start,raw:body.slice(selected.start,selected.end),preview:summary.detail})
         if(entries.size>24)entries.delete(entries.keys().next().value)
         changed()
         if(side.isFullscreen?.()){
@@ -997,8 +1003,9 @@ export function createClient(require, makeEditor=createEditor, window=globalThis
       }
       return h('div',{style:{maxHeight:'22vh',overflow:'auto',fontSize:12,overflowWrap:'anywhere'}},
         items.map(([marker,source])=>{
-          const {id,path,preview}=source
-          const name=editors.get(bookKey(sid,id==='legacy'?undefined:id))?.snapshot().path||path
+          const {id,preview}=source
+          const current=editors.get(bookKey(sid,id==='legacy'?undefined:id))?.snapshot()
+          const name=displayPath(current?.path?current:source)
           return h('details',{key:marker},
             h('summary',{style:{cursor:'pointer'}},name,' · ',t('locate')),
             h('div',{style:{whiteSpace:'pre-wrap'}},preview),
