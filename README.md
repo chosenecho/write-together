@@ -24,7 +24,7 @@
 
 [让 AI 安装](https://github.com/ChosenEcho/try-together/blob/main/document/install-ai.md)
 
-一起写作（`dsh-writing-together`）可独立使用。本仓版本为 `0.7.2`，仅支持 DeepSeek Harness `0.4.0-rc.1` 的 Web 客户端。
+一起写作（`dsh-writing-together`）可独立使用。本仓版本为 `0.7.3`，仅支持 DeepSeek Harness `0.4.0-rc.1` 的 Web 客户端。
 
 ### 从旧版升级
 
@@ -71,6 +71,8 @@
 ### 自己改和 AI 改怎么配合
 
 AI 读稿时可以继续输入。读写目标文件前会先同步手改，提交和同步结果时可能短暂停止输入。原文已变时，旧版本写入会被拦下，AI 需要重读后再改。
+
+改完后，直接在编辑器里看正文。想找到刚改的地方，可以说「带我看看刚改的结尾」。对话里的「已编辑」和增删行数由 DSH 显示。
 
 - 自己输入的文字用 `Ctrl + Z` / `⌘ + Z` 撤销。
 - AI 修改按对话轮次撤销或重做，每篇最多保留 20 轮。同轮改了两篇，分别在各自的标签页撤销。切页保留历史，重启 Harness 后清空。

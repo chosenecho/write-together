@@ -795,11 +795,9 @@ export function createClient(require, makeEditor=createEditor, window=globalThis
         if(id)m.expose(tab.visible&&!picking)
       },[sid,id,tab.visible,picking])
       useEffect(()=>{
-        let previous=m.snapshot().path,undo=m.snapshot().canUndo,redo=m.snapshot().canRedo
+        let previous=m.snapshot().path
         return m.subscribe(()=>{
           const next=m.snapshot()
-          if(previous!==next.path||undo!==next.canUndo||redo!==next.canRedo)feeds.get(sid)?.refresh()
-          undo=next.canUndo;redo=next.canRedo
           if(previous!==next.path){previous=next.path;changed()}
         })
       },[m])
@@ -1009,72 +1007,6 @@ export function createClient(require, makeEditor=createEditor, window=globalThis
         }))
     }
     if(remote)slot('conversation.composer.dock',{id:key},QuoteSources)
-    // Completed chat turns and native writes share the host turn/start sequence.
-    const feeds=new Map()
-    function feed(sid){
-      if(!feeds.has(sid)){
-        const subs=new Set()
-        let rows=[],timer,request=0
-        const refresh=()=>{
-          clearTimeout(timer)
-          const n=++request
-          timer=setTimeout(async()=>{
-            if(!subs.size)return
-            try{
-              const data=await editor(sid).rpc('changes')
-              if(n!==request)return
-              // Hand edits can invalidate undo without erasing the original comparison.
-              const merged=new Map(rows.map(r=>[r.turnId+'/'+r.id,{...r,expired:true}]))
-              for(const r of data.changes){
-                const key=r.turnId+'/'+r.id,old=merged.get(key)
-                merged.set(key,{...r,edits:old?.edits.length===r.edits.length?old.edits:r.edits})
-              }
-              rows=[...merged.values()].slice(-60)
-              subs.forEach(fn=>fn())
-            }catch{ /* A missing history must not affect the conversation. */ }
-          },100)
-        }
-        feeds.set(sid,{refresh,snapshot:()=>rows,subscribe:fn=>{
-          subs.add(fn);refresh()
-          return ()=>{subs.delete(fn);if(!subs.size){clearTimeout(timer);rows=[]}}
-        }})
-      }
-      return feeds.get(sid)
-    }
-    function Change({sid,record}){
-      const [open,toggle]=useState(false),[lost,miss]=useState(false)
-      const {id,path,edits,undone}=record
-      const locate=async()=>{
-        if(record.expired){miss(true);return}
-        const m=editor(sid,id==='legacy'?undefined:id)
-        await m.refresh()
-        const {text,path:actual}=m.snapshot()
-        const matches=edits.map(e=>undone?e.before:e.after).filter(Boolean)
-        const snippet=matches.find(part=>text.includes(part)&&text.indexOf(part)===text.lastIndexOf(part))
-        if(!snippet||path!==actual){miss(true);return}
-        const start=text.indexOf(snippet)
-        if(!await showDocument(sid,id)||m.snapshot().text!==text||m.snapshot().path!==path){miss(true);return}
-        const mark={start,end:start+snippet.length}
-        m.set({mark})
-        requestAnimationFrame(()=>m.reveal())
-        setTimeout(()=>{if(m.snapshot().mark===mark)m.set({mark:null})},1800)
-        miss(false)
-      }
-      const excerpt=key=>h('div',{style:{whiteSpace:'pre-wrap',maxHeight:180,overflow:'auto',padding:'6px 10px',borderRadius:6,background:'var(--dsw-alias-interactive-bg-hover)',marginBlock:4}},edits.map(e=>e[key+'Excerpt']??e[key]).join('\n…\n')||'—')
-      return h('section',{style:{fontSize:13,overflowWrap:'anywhere',paddingBlock:8,borderTop:'1px solid var(--dsw-alias-border-l1)'}},
-        h('strong',null,path),open&&h('div',null,h('small',null,t('before')),excerpt('before'),h('small',null,t('after'))),
-        excerpt('after'),h('div',{style:row},
-          h(Button,{onClick:locate},t(undone?'viewOriginal':'viewChange')),
-          h(Button,{'aria-expanded':open,onClick:()=>toggle(!open)},t(open?'collapse':'compareAI'))),
-        lost&&h('small',{role:'status'},t('lost')))
-    }
-    function TurnChanges({sessionId:sid,turn}){
-      useLanguage()
-      const source=feed(sid)
-      const rows=useSyncExternalStore(source.subscribe,source.snapshot)
-      return rows.filter(r=>r.turnId===sid+':'+turn?.start?.seq).map(record=>h(Change,{key:record.id,sid,record}))
-    }
-    if(remote)slot('conversation.chat.turnTail',{id:key},TurnChanges)
     if(remote)slot('conversation.input.left',{id:key},SubmissionObserver)
     function Entry({sessionId,useSessionStatus}) {
       const running=useSessionStatus(status=>status.get(sessionId)?.running)

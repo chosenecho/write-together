@@ -142,7 +142,7 @@ export function panel(t,ws){
   function Menu({anchor,open,items,onSelect}){
     return [anchor,open&&items.map(({id,label})=>react.createElement('button',{role:'menuitem',onClick:()=>onSelect(id)},label))]
   }
-  const host={calls,quotes,clipboard,tabs,get active(){return active},
+  const host={slots,calls,quotes,clipboard,tabs,get active(){return active},
     activate(tab){ctx.sidebarRight.focus(tab.id)},
     language(lang){
       assert.ok(listeners.size)

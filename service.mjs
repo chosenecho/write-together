@@ -869,18 +869,6 @@ export class Manuscripts {
       }
       return {}
     }
-    if(action==='changes'){
-      const root=await this.scope(sid),changes=[]
-      for(const {book:b} of this.active.values()){
-        if(b.sid!==sid||b.root!==root)continue
-        const {history,cursor}=b.m.historyState()
-        history.forEach(({turnId,writes},i)=>{
-          if(!turnId?.startsWith(sid+':'))return
-          changes.push({id:b.documentId??'legacy',path:b.m.snapshot().path,turnId,undone:i>=cursor,edits:writes.flat()})
-        })
-      }
-      return {changes}
-    }
     if(action==='catalog')return document(this.ctx,{sessionId:sid,action})
     if(action==='newDraft'||action==='rescue'){
       const key=JSON.stringify([action,sid,owner,a.id])

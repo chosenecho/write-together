@@ -239,12 +239,9 @@ export function createEditor(sessionId, env=globalThis) {
     history.length=cursor
     if(turnId===blockedTurn)return
     if(history.at(-1)?.turnId!==turnId)history.push({turnId,writes:[]})
-    const edits=changedRanges(old,text,2048).map(({from,to,insert})=>{
-      const before=old.slice(from,to)
-      const left=old.slice(Math.max(0,from-32),from).split('\n').pop()
-      const right=old.slice(to,to+32).split('\n')[0]
-      return {start:from,before,after:insert,beforeExcerpt:left+before+right,afterExcerpt:left+insert+right}
-    })
+    const edits=changedRanges(old,text,2048).map(({from,to,insert})=>({
+      start:from,before:old.slice(from,to),after:insert
+    }))
     history.at(-1).writes.push(edits)
     if(history.length>20)history.shift()
     cursor=history.length

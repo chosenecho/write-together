@@ -87,10 +87,14 @@ test('两篇原生改稿交替读写，同轮可分别撤销，休眠恢复不�
   await call('B/story.md')
   await call('A/story.md','changed A')
   await call('B/story.md','changed B')
-  const changes=async sessionId=>(await service.request({sessionId,owner:'one',action:'changes'})).changes
-  assert.deepEqual((await changes('s')).map(c=>[c.path,c.turnId,c.undone]),[
-    ['A/story.md','s:3',false],['B/story.md','s:3',false]])
-  assert.deepEqual(await changes('b'),[])
+  for(const doc of [a,b]){
+    const {m}=await service.load('s',doc.documentId)
+    const {history,cursor}=m.historyState()
+    assert.deepEqual(history.map(step=>step.turnId),['s:3'])
+    assert.equal(cursor,1)
+    assert.equal(m.snapshot().canUndo,true)
+  }
+  assert.deepEqual((await service.load('b')).m.historyState().history,[])
   await service.hibernate(await service.load('s',a.documentId))
   assert.equal((await service.execute('s',{action:'undo',documentId:a.documentId})).success,true)
   assert.equal(control.files.get('/work/A/story.md').text,'alpha')
