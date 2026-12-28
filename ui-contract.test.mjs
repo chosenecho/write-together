@@ -26,8 +26,8 @@ function mount(sessionId = 's1', primitives) {
       closeIn() { return Promise.resolve() },
     },
   }
-  // Preserve refs across Body renders and run its layout effects for textarea.
-  const refs = [], deps = []
+  // Run Body's layout effects before expanding children (no CodeMirror DOM).
+  const refs = [], deps = [], layoutCleanups = []
   let index=0, effects, capture=false
   const cleanups=[]
   const react = {
@@ -43,12 +43,15 @@ function mount(sessionId = 's1', primitives) {
     useRef(initial) { return refs[index++] ??= {current: initial} },
     useLayoutEffect(setup, next) {
       const i = index++
-      if (!deps[i] || next.some((value, j) => value !== deps[i][j])) effects.push(setup)
+      if (!deps[i] || next.some((value, j) => value !== deps[i][j])) effects.push(()=>{
+        layoutCleanups[i]?.()
+        layoutCleanups[i]=setup()
+      })
       deps[i] = next
     },
     useEffect(setup) { if(capture)cleanups.push(setup()) },
   }
-  const window = {addEventListener() {}, removeEventListener() {}}
+  const window = new EventTarget()
   createClient(name => {
     if (primitives && name === '@deepseek-ai/dsh-client-ui-primitives/client') return primitives
     assert.equal(name, 'react')
@@ -61,10 +64,10 @@ function mount(sessionId = 's1', primitives) {
     index = 0
     effects = []
     const body = Body({sessionId, inputActions})
-    if (m.snapshot().path?.endsWith('.txt')) for (const setup of effects) setup()
+    for (const setup of effects) setup()
     return expand(body)
   }
-  return {m, workspace, slots, tabs, hostTabs, closeHandlers, opened, render, start(){
+  return {m, window, workspace, slots, tabs, hostTabs, closeHandlers, opened, render, start(){
     capture=true
     slots.get('conversation.session.header.actions')({sessionId,useSessionStatus:()=>true})
     return ()=>cleanups.forEach(f=>f?.())
@@ -93,6 +96,32 @@ const button = (nodes, label) => elements(nodes, node => node.tag === 'button' &
 const text = nodes => nodes.map(node => typeof node === 'string' ? node : text(node.children)).join('')
 const styles = nodes => byTag(nodes, 'style').map(node => text(node.children)).join('\n')
 
+test('排版、源码和纯文本拖选时隐藏浮层，松开左键后仅对有效选区显示引用和复制', async () => {
+  for (const [path,source] of [['稿.md',false],['稿.md',true],['稿.txt',false]]) {
+    const {m,window,render}=mount()
+    await m.run({action:'create',path,text:'甲乙 丙丁'})
+    m.set({source})
+    const press=()=>elements(render(),n=>n.props.onPointerDownCapture)[0].props.onPointerDownCapture({button:0,pointerId:1})
+    const release=id=>window.dispatchEvent(Object.assign(new Event('pointerup'),{pointerId:id}))
+    const actions=()=>byTag(elements(render(),n=>n.props.className==='ka-writing-quote'),'button').map(n=>text(n.children))
+    m.select(0,1)
+    assert.deepEqual(actions(),['引用','复制'])
+    press()
+    assert.deepEqual(actions(),[])
+    m.select(0,4)
+    release(2)
+    assert.deepEqual(actions(),[])
+    m.select(0,5)
+    release(1)
+    assert.deepEqual(actions(),['引用','复制'])
+    press()
+    assert.deepEqual(actions(),[])
+    m.select(2,3)
+    release(1)
+    assert.deepEqual(actions(),[])
+  }
+})
+
 test('Markdown 与纯文本都渲染引用浮钮，沿用宿主浮层样式并在忙碌或组词时禁用', async () => {
   const {m, render} = mount()
   await m.run({action: 'create', path: '摘录.md', text: '**粗体**和[链接](https://example.org)'})
@@ -109,6 +138,9 @@ test('Markdown 与纯文本都渲染引用浮钮，沿用宿主浮层样式并�
       const shell = elements(tree, node => String(node.props.className ?? '').split(/\s+/).includes('ka-writing-quote'))[0]
       assert.ok(shell, '浮钮容器应带宿主风格的引用浮层类名')
       const css = styles(tree)
+      assert.equal(byTag([shell],'svg').length,2)
+      assert.match(css, /\.ka-writing-quote\{[^}]*border-radius:12px/)
+      assert.match(css, /\.ka-writing-quote button\+button::before/)
       assert.match(css, /\.ka-writing-quote\{[^}]*--dsw-alias-button-floating-fill[^}]*--dsw-elevation-panel/)
       assert.match(css, /\.ka-writing-quote button\{[^}]*--dsw-alias-label-primary[^}]*--dsw-font-xs-13/)
       // 窗格级按钮默认样式必须排除引用浮钮，否则会覆盖浮钮的字体、圆角、悬浮填充与焦点环。

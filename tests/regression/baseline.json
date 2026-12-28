@@ -294,6 +294,7 @@
       "工具栏按状态启停并保留名称与提示，窄栏只隐藏文字标签，底部显示状态和字数",
       "底栏说明 AI 历史冲突，保存失败时优先展示错误",
       "恢复后底栏与磁盘、内存分别核对",
+      "排版、源码和纯文本拖选时隐藏浮层，松开左键后仅对有效选区显示引用和复制",
       "插件为当前会话注册写作页签与关闭处理器，关闭时保存失败保留草稿并重新展开",
       "正文快捷键只处理手改，工具栏与对话共用 AI 历史",
       "窄栏浮层跟随系统主题，工具栏和底栏留在滚动正文之外",
@@ -323,6 +324,6 @@
     "tests/regression/client.mjs": "a7f8c1d406616ae3164a8f06fa3bb085cc796433f2231140311e8dac5e07129f",
     "tests/regression/server.mjs": "df2f4db2e342b302f25f01cef4c11260ef0afb044688d11ce4dd5c888ca62b71",
     "tests/test_regressions.py": "663cab6910dec76524cda829938dbb0c91e8644ac2ded1b7bee22e67784426c5",
-    "ui-contract.test.mjs": "ef016c8fa164bb8743fb6e6e5485cfcf50aae701e85a5b1ac6ba6887f3cf446e"
+    "ui-contract.test.mjs": "508b872e5fc29425fa76bea1a65e3f2ac69d323b7d5c6334b4cc95dabaeaf9c1"
   }
 }

@@ -50,15 +50,18 @@ export function createClient(require, makeEditor=createEditor, window=globalThis
   }
   const icon=({size=22,className})=>h('svg',{width:size,height:size,viewBox:'0 0 24 24',fill:'none',stroke:'currentColor',strokeWidth:1.7,strokeLinecap:'round',strokeLinejoin:'round',className,'aria-hidden':true},h('path',{d:'M12 19h7 M16.5 3.5l4 4L9 19l-5 1 1-5z M14.5 5.5l4 4'}))
   const row={display:'flex',alignItems:'center',gap:8,flexWrap:'wrap'}
-  // Match Harness message-quotes. Its action component is private to chat slots.
-  // Quote insertion and rendering still use the host inputActions.insertQuote API.
   function QuoteAction({anchor,disabled,onClick,copy,m}) {
+    function action(label,path,run){
+      return h('button',{type:'button',className:'ka-writing-quote-action',disabled,'aria-label':label,onPointerDown:e=>e.preventDefault(),onClick:run},
+        h('svg',{width:16,height:16,viewBox:'0 0 24 24',fill:'none',stroke:'currentColor',strokeWidth:1.7,
+          strokeLinecap:'round',strokeLinejoin:'round','aria-hidden':true},h('path',{d:path})),label)
+    }
     return h('div',{ref:anchor,className:'ka-writing-quote',style:{position:'absolute',zIndex:2,visibility:'hidden'}},
-      h('button',{type:'button',className:'ka-writing-quote-action',disabled,'aria-label':t('quote'),onPointerDown:e=>e.preventDefault(),onClick},t('quote')),
-      h('button',{type:'button',className:'ka-writing-quote-action',disabled,onPointerDown:e=>e.preventDefault(),onClick:async()=>{
+      action(t('quote'),'M4 6h6v6c0 4-2 6-6 7l3-6H4z M14 6h6v6c0 4-2 6-6 7l3-6h-3z',onClick),
+      action(t('copyText'),'M9 9h12v12H9z M15 6V3H3v12h3',async()=>{
         try{const text=copy();if(text?.trim())await window.navigator.clipboard.writeText(text)}
         catch{m.set({quoteError:t('copyError')})}
-      }},t('copyText')))
+      }))
   }
   function Toolbar({m,s,page}) {
     const [panel,setPanel]=useState(null),[path,setPath]=useState(''),[error,setError]=useState('')
@@ -132,16 +135,19 @@ export function createClient(require, makeEditor=createEditor, window=globalThis
         .kw-pane [role=group] [aria-pressed=true]{background:var(--dsw-alias-bg-layer-1)!important;box-shadow:0 1px 3px #0002}
         .ka-writing-paper::selection{color:inherit;background:var(--dsw-alias-bg-document-selection,Highlight)}
         .ka-writing-quote{
-          corner-shape:round;background:var(--dsw-alias-button-floating-fill);
-          --dsw-elevation-stroke-color:var(--dsw-alias-border-l3);
-          box-shadow:var(--dsw-elevation-panel);border:0;border-radius:999px;
-          align-items:center;display:inline-flex;overflow:hidden;
+          background:var(--dsw-alias-button-floating-fill,var(--dsw-alias-bg-base,Canvas));
+          box-shadow:var(--dsw-elevation-panel,0 4px 20px #0002);
+          border:1px solid var(--dsw-alias-border-l1,#8885);border-radius:12px;
+          display:flex;gap:3px;padding:3px;width:max-content;user-select:none;
         }
         .ka-writing-quote button{
           color:var(--dsw-alias-label-primary);font:var(--dsw-font-xs-13);
           white-space:nowrap;cursor:pointer;background:transparent;border:0;
-          border-radius:0;padding:5px 10px;
+          display:flex;align-items:center;gap:6px;min-height:32px;box-sizing:border-box;
+          border-radius:6px;padding:4px 8px;
         }
+        .ka-writing-quote button+button{position:relative}
+        .ka-writing-quote button+button::before{content:"";position:absolute;left:-2px;top:50%;transform:translateY(-50%);height:16px;width:1px;background:var(--dsw-alias-border-l1,#8885)}
         .ka-writing-quote button:focus-visible{background:var(--dsw-alias-button-floating-hover)}
         @media (hover:hover){.ka-writing-quote button:hover:not(:disabled){background:var(--dsw-alias-button-floating-hover)}}
         .ka-writing-quote button:disabled{opacity:.6;cursor:default}
@@ -163,7 +169,7 @@ export function createClient(require, makeEditor=createEditor, window=globalThis
         actions.map(({id,label})=>h(Button,{key:id,type:'button',role:'menuitem',onClick:()=>openPanel(id)},label))),
       dialog())
   }
-  function MarkdownBody({m,s,inputActions}) {
+  function MarkdownBody({m,s,inputActions,startSelection,showActions}) {
     const parent=useRef(null),api=useRef(null),tip=useRef(null),frame=useRef(0)
     const labels=()=>({body:t('body'),start:t(s.fresh?'start':'write')})
     useEffect(()=>api.current?.labels(labels()),[lang(),s.fresh])
@@ -187,10 +193,10 @@ export function createClient(require, makeEditor=createEditor, window=globalThis
       m.bind(mounted)
       return ()=>{cancelAnimationFrame(frame.current);m.bind(null);api.current=null;mounted.destroy()}
     },[m])
-    useLayoutEffect(()=>{api.current.sync(s);place()},[s.text,s.source,s.busy,s.nativeInput,s.mark,s.selected])
+    useLayoutEffect(()=>{api.current.sync(s);place()},[s.text,s.source,s.busy,s.nativeInput,s.mark,showActions])
     return h('div',{style:{flex:1,minHeight:0,position:'relative'},onScrollCapture:place},
-      h('div',{ref:parent,style:{height:'100%'}}),
-      s.selected&&h(QuoteAction,{anchor:tip,m,copy:()=>api.current.selectedText(),disabled:s.busy||s.composing,
+      h('div',{ref:parent,onPointerDownCapture:startSelection,style:{height:'100%'}}),
+      showActions&&h(QuoteAction,{anchor:tip,m,copy:()=>api.current.selectedText(),disabled:s.busy||s.composing,
         onClick:()=>api.current.quote(inputActions)}))
   }
   function DraftList({model,busy,choose}) {
@@ -290,6 +296,24 @@ export function createClient(require, makeEditor=createEditor, window=globalThis
     useLayoutEffect(()=>{hand.current?.sync(s.text)},[s.text])
     const pendingSelection=useRef(null),area=useRef(null),mirror=useRef(null),mark=useRef(null)
     const bubble=useRef(null),selectionEdge=useRef(null),release=useRef(null)
+    // Keep the editor selection live, but wait for release even outside the pane.
+    const [drag,setDrag]=useState(null)
+    const showActions=drag===null&&s.selected
+    function startSelection(e){
+      if(e.button!==0)return
+      release.current=null
+      setDrag(e.pointerId)
+    }
+    useLayoutEffect(()=>{
+      if(drag===null)return
+      const controller=new AbortController()
+      const options={capture:true,signal:controller.signal}
+      const finish=e=>{if(e.pointerId===drag)setDrag(null)}
+      window.addEventListener('pointerup',finish,options)
+      window.addEventListener('pointercancel',finish,options)
+      window.addEventListener('blur',()=>setDrag(null),{signal:controller.signal})
+      return ()=>controller.abort()
+    },[drag])
     function align(){
       const el=area.current,copy=mirror.current
       if(!el||!copy) return
@@ -375,7 +399,7 @@ export function createClient(require, makeEditor=createEditor, window=globalThis
       const ro=new ResizeObserver(align)
       ro.observe(area.current)
       return ()=>ro.disconnect()
-    },[documentKey,s.mark,s.selected])
+    },[documentKey,s.mark,showActions])
     useEffect(()=>{void m.restore();return ()=>{if(m.snapshot().dirty&&!m.snapshot().review)void m.save()}},[m])
     const paper={width:'100%',boxSizing:'border-box',border:0,padding:'8px 4px',margin:0,fontFamily:'inherit',
       fontSize:16,lineHeight:'30px',letterSpacing:'normal',whiteSpace:'pre-wrap',overflowWrap:'anywhere',tabSize:4}
@@ -383,7 +407,7 @@ export function createClient(require, makeEditor=createEditor, window=globalThis
     const edge=s.selected && (area.current?.selectionDirection==='backward'?s.selected.start:s.selected.end-1)
     return h('section',{className:'kw-pane','aria-label':t('pane')},
       h('style',null,`
-          /* The quote action follows Harness message-quotes, not the pane's rounded buttons. */
+          /* Keep the selection actions independent of the pane's button defaults. */
           .kw-pane button:not(.dd-swatch):not(.ka-writing-quote-action){font:inherit;border-radius:9px;cursor:pointer;color:inherit;border:0;background:transparent}
           .kw-pane button:not(.dd-swatch):not(.ka-writing-quote-action):enabled:hover{background:var(--dsw-alias-interactive-bg-hover)}
           .kw-pane button:not(.ka-writing-quote-action):disabled{cursor:default;opacity:.5}
@@ -449,7 +473,7 @@ export function createClient(require, makeEditor=createEditor, window=globalThis
         !s.nativeConflict&&s.recoveryConflict&&h('button',{type:'button',onClick:()=>m.recoverStash(false)},t('restoreLocal')),
         !s.nativeConflict&&s.recoveryConflict&&h('button',{type:'button',onClick:()=>m.discardStash()},t('discardShort')),
         s.nativeConflict&&h('button',{type:'button','aria-label':t('copyCurrent'),onClick:()=>page?page.act('rescueCurrent'):void m.open('copy',s.path.replace(/(\.[^.]+)$/,'-副本$1'))},t('copyCurrent'))),
-      markdown?h(MarkdownBody,{key:documentKey,m,s,inputActions}):s.path?h('div',{style:{flex:1,minHeight:0,position:'relative',overflow:'hidden'}},
+      markdown?h(MarkdownBody,{key:documentKey,m,s,inputActions,startSelection,showActions}):s.path?h('div',{style:{flex:1,minHeight:0,position:'relative',overflow:'hidden'}},
         h('div',{ref:mirror,'aria-hidden':true,style:{...paper,position:'absolute',pointerEvents:'none',color:'transparent'}},
           r&&s.text.slice(0,r.start),r&&h('mark',{ref:mark,style:{background:'light-dark(rgba(232,175,30,.30),rgba(246,193,64,.24))',color:'transparent',borderRadius:3}},
             s.text.slice(r.start,r.end)||'\u200b'),r&&s.text.slice(r.end),
@@ -458,7 +482,7 @@ export function createClient(require, makeEditor=createEditor, window=globalThis
           s.selected&&s.text.slice(edge+1)),
         h('textarea',{key:documentKey,ref:area,className:'ka-writing-paper','aria-label':t('body'),value:s.text,readOnly:!!s.busy&&!s.nativeInput,onScroll:align,
           onChange:e=>{hand.current.input(e.target);m.manual(e.target.value)},
-          onPointerDown:()=>{release.current=null},
+          onPointerDownCapture:startSelection,
           onPointerUp:e=>{
             const el=e.currentTarget,rect=el.getBoundingClientRect()
             if(el.selectionStart===el.selectionEnd) return
@@ -467,6 +491,13 @@ export function createClient(require, makeEditor=createEditor, window=globalThis
           },
           onBlur:e=>{if(!bubble.current?.contains(e.relatedTarget))m.set({selected:false})},
           onSelect:e=>m.select(e.target.selectionStart,e.target.selectionEnd),
+          onClick:e=>{
+            // A click inside a textarea selection can collapse it after React's onSelect.
+            const el=e.currentTarget
+            if(s.selected)requestAnimationFrame(()=>{
+              if(area.current===el&&el.selectionStart===el.selectionEnd)m.select(el.selectionStart,el.selectionEnd)
+            })
+          },
           onCompositionStart:()=>m.set({composing:true}),onCompositionEnd:()=>{m.set({composing:false});void m.save()},
           onKeyDown:e=>{
             release.current=null
@@ -485,7 +516,7 @@ export function createClient(require, makeEditor=createEditor, window=globalThis
           },
           placeholder:s.fresh?t('start'):t('write'),style:{...paper,position:'relative',height:'100%',resize:'none',
             background:'transparent',color:'inherit',outline:'none'}}),
-        s.selected&&h(QuoteAction,{anchor:bubble,m,copy:()=>area.current.value.slice(area.current.selectionStart,area.current.selectionEnd),disabled:s.busy||s.composing,
+        showActions&&h(QuoteAction,{anchor:bubble,m,copy:()=>area.current.value.slice(area.current.selectionStart,area.current.selectionEnd),disabled:s.busy||s.composing,
           onClick:()=>m.quote(area.current,inputActions)})):
         page?h('div',{className:'kw-start'},
           h('p',{role:s.error?'alert':'status'},s.error?message(s.status):t('opening')),
