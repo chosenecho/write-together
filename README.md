@@ -123,3 +123,5 @@ AI 读稿时可以继续输入。读写目标文件前会先同步手改，提�
 从[文档导航](https://github.com/ChosenEcho/write-together/blob/main/docs/README.md)和[开发约定](https://github.com/ChosenEcho/write-together/blob/main/AGENTS.md)开始。使用 Node.js 24，修改编辑器源码后执行 `npm run build:editor` 并核对 `bundle.js`。快速检查运行 `npm run check` 和 `npm test`。
 
 按[测试规范](https://github.com/ChosenEcho/write-together/blob/main/docs/testing.md)准备 Python 环境，在仓库根目录运行 `npm run regression`。核对[需求覆盖](https://github.com/ChosenEcho/write-together/blob/main/docs/coverage.md)和基线差异，发布前查看[版本变更](https://github.com/ChosenEcho/write-together/blob/main/CHANGELOG.md)和[发布清单](https://github.com/ChosenEcho/write-together/blob/main/RELEASING.md)。
+
+[MITNC-1.1（No Capture）](LICENSE) · [第三方许可](THIRD-PARTY-NOTICES.md)

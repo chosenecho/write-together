@@ -5,7 +5,7 @@
 ## Before tagging
 
 - Run [this plugin’s L0–L2 checks](docs/testing.md) against the same release candidate. Keep evidence of results, skips and limitations.
-- Confirm the package version, compatibility declaration, changelog, and MIT copyright holder.
+- Confirm the package version, compatibility declaration, changelog, and the [MITNC-1.1 license and copyright holder](LICENSE).
 - Run `npm run regression` from the repository root. It installs from `markdown/package-lock.json`, rebuilds in a temporary copy, runs the Node suite and checks the actual tarball. Inspect `.regression/report.json` for the candidate version, skips and baseline differences.
 - Verify WP10 (unnamed TXT draft, undo and zero file writes) and WP17 (undo and redo after TXT rename, only the new path is saved). Include ui.mjs, bundle.js and .gitattributes in the validated checkout.
 - Confirm bundle.js matches the source build and retains all third-party license comments.
