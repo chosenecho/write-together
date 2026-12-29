@@ -12,7 +12,7 @@
 
 ## 验证
 
-从[覆盖清单](coverage.md)定位根目录的回归用例，按[测试规范](testing.md)运行 `npm run regression`。`tests/product/` 和 `tests/helpers/` 提供面板及工作区夹具，`tests/regression/` 负责工程回归、[基线](../tests/regression/baseline.json)比较与安装包核验。要复验宿主交互，按[宿主场景](testing.md#本仓宿主场景)用 `tests/host/` 运行 `tests/scenarios/` 中的剧本。
+从[覆盖清单](coverage.md)定位根目录的回归用例，按[测试规范](testing.md)运行日常工程回归 `npm.cmd run regression`（其他平台 `npm run regression`）；它不连接真实宿主或模型。产品体验不默认跑，用户要求或可能影响体验的改动按测试规范中的[写作产品体验清单](testing.md#写作产品体验清单)验证受影响部分；真实模型只按需核对插件链路结果，不评判是否重读、工具选择或写作质量。`tests/product/` 和 `tests/helpers/` 提供面板及工作区夹具，`tests/regression/` 负责工程回归、[基线](../tests/regression/baseline.json)比较与安装包核验。要复验宿主交互，按[宿主场景](testing.md#本仓宿主场景)用 `tests/host/` 运行 `tests/scenarios/` 中的剧本。
 
 ## 发版
 

@@ -400,3 +400,24 @@ test('W1 同名双引用按目录区分参考与修改，交换前台稿和引�
     assert.deepEqual(paths.map(path=>disk(path)),[line+'\n尾段0','修改。\n尾段1'])
   }
 })
+
+test('W1 多文件补丁同时包含目标稿和参考稿时整体拒绝派发，两份文件都不改变',async t=>{
+  const {service,hooks,control,rpc,session}=setup()
+  t.after(()=>service.dispose())
+  const paths=['散文/春天.md','投稿/春天.md']
+  for(const path of paths)control.put('/work/'+path,'同一句。\n尾段')
+  const docs=[]
+  for(const path of paths)docs.push(await rpc('openDocument',{path}))
+  const quote=d=>'> 《'+d.state.path+'》 · 同一句。\n> [写作引用 '+d.documentId+' '+d.revision+' 0-4]'
+  await rpc('submitted',{rpcId:'pair',targetId:docs[1].documentId})
+  service.turn('s',true)
+  service.message('s',{source:{rpcId:'pair'},content:[{text:quote(docs[0])+'\n'+quote(docs[1])+'\n参考散文版的语气，只改投稿版这一段。'}]})
+  const input='*** Begin Patch\n*** Update File: 投稿/春天.md\n@@\n-尾段\n+改\n*** Update File: 散文/春天.md\n@@\n-尾段\n+改\n*** End Patch'
+  const exec={agent:{session},name:'apply_patch',arguments:{input},token:Symbol()}
+  let dispatched=0
+  await assert.rejects(hooks.get('tools/execute')[0](exec,async()=>{dispatched++;return {isError:false}}),/参考稿/)
+  assert.equal(dispatched,0)
+  assert.equal(control.stats.writes.length,0)
+  assert.deepEqual(paths.map(path=>control.files.get('/work/'+path).text),['同一句。\n尾段','同一句。\n尾段'])
+  service.turn('s',false)
+})
