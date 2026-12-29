@@ -1,7 +1,7 @@
 {
   "icon": "./icons/icon.png",
   "name": "dsh-writing-together",
-  "version": "0.8.2",
+  "version": "0.8.3",
   "description": "Ask AI for a first draft or select a passage to polish. Edit the text yourself and undo AI changes separately.",
   "repository": "github:ChosenEcho/write-together",
   "homepage": "https://github.com/ChosenEcho/write-together",
@@ -75,17 +75,17 @@
     "test:host": "python -B tests/host/run.py"
   },
   "peerDependencies": {
-    "@deepseek-ai/dsh-home-paths": "0.4.0-rc.1",
-    "@deepseek-ai/dsh-tools": "0.4.0-rc.1",
-    "@deepseek-ai/dsh-typert-protocol": "0.4.0-rc.1",
-    "@deepseek-ai/dsh-storage-domain": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-home-paths": ">=0.4.0-rc.1 <=0.4.0-rc.2",
+    "@deepseek-ai/dsh-tools": ">=0.4.0-rc.1 <=0.4.0-rc.2",
+    "@deepseek-ai/dsh-typert-protocol": ">=0.4.0-rc.1 <=0.4.0-rc.2",
+    "@deepseek-ai/dsh-storage-domain": ">=0.4.0-rc.1 <=0.4.0-rc.2",
     "@deepseek-ai/cordis": "4.3.0",
     "zod": "^4.6.6"
   },
   "license": "SEE LICENSE IN LICENSE",
   "engines": {
     "node": ">=24",
-    "dsh": "0.4.0-rc.1"
+    "dsh": ">=0.4.0-rc.1 <=0.4.0-rc.2"
   },
   "devDependencies": {
     "@deepseek-ai/dsh-tools": "0.4.0-rc.1"

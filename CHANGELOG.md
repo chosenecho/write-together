@@ -1,5 +1,9 @@
 # 一起写作 · 更新记录
 
+## [0.8.3](https://github.com/ChosenEcho/write-together/compare/v0.8.2...v0.8.3) - 2026-12-29
+
+- 新增对 DSH `0.4.0-rc.2` 的支持，继续支持 `0.4.0-rc.1`。
+
 ## [0.8.2] - 2026-12-29
 
 - 本版采用 [MITNC-1.1（No Capture）](LICENSE) 许可证。
