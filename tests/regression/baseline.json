@@ -329,7 +329,7 @@
     "tests/history-memory.mjs": "69d98ac37a6c6980b0909fb0032fa12a0e120c6cacaab52a938a7ba069313023",
     "tests/product/panel.mjs": "2ea43415eb426f3cf8c733bdf803f8b4c787c49a8686cf507740ec241eec9f25",
     "tests/regression/checks.py": "df452e49c1e2eb7a8e8020704313e74789822aab73fabe7bb636b4f68f0fc0f3",
-    "tests/regression/client.mjs": "a7f8c1d406616ae3164a8f06fa3bb085cc796433f2231140311e8dac5e07129f",
+    "tests/regression/client.mjs": "09435f655c9a15e4a1767518b230aaf54744b0ea81adaf36423f991c611304ac",
     "tests/regression/server.mjs": "df2f4db2e342b302f25f01cef4c11260ef0afb044688d11ce4dd5c888ca62b71",
     "tests/test_regressions.py": "663cab6910dec76524cda829938dbb0c91e8644ac2ded1b7bee22e67784426c5",
     "ui-contract.test.mjs": "a87e0252275a2082d377c9926475c01d845d52551c5d0aa5c307a914d482471a"
