@@ -14,7 +14,7 @@
 
 ## Optional host and model checks
 
-L3 (isolated DSH) and L4 (real model) are independent options. Neither is required for a commit, merge or release.
+L3 (isolated DSH) and L4 (real model) are not run by default. When the user requests product-experience verification, or any change may affect user experience (not limited to UI; for example target selection, manual edits, saving, undo, draft recovery, rename or copy), verify the affected parts before release and use L3/L4 as needed; unrelated parts need not run. Real models verify the interaction chain only; do not evaluate model selection, wording or content quality.
 
 - Install from the public GitHub package with the official dsh plugin command when available. Use a clean, isolated Harness Web profile.
 - Verify the bundle loads, writing_editor stays registered across topic changes, and discussion alone never changes a file.

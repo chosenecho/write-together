@@ -95,6 +95,36 @@ const byTag = (nodes, tag) => elements(nodes, node => node.tag === tag)
 const button = (nodes, label) => elements(nodes, node => node.tag === 'button' && node.props['aria-label'] === label)[0]
 const text = nodes => nodes.map(node => typeof node === 'string' ? node : text(node.children)).join('')
 const styles = nodes => byTag(nodes, 'style').map(node => text(node.children)).join('\n')
+function effectiveDeclaration(body, name) {
+  let chosen
+  for (const part of body.split(';')) {
+    const colon = part.indexOf(':')
+    if (colon < 0 || part.slice(0, colon).trim().toLowerCase() !== name) continue
+    let value = part.slice(colon + 1).trim()
+    const important = /!important\s*$/i.test(value)
+    value = value.replace(/\s*!important\s*$/i, '')
+    if (!chosen || !chosen.important || important) chosen = {value, important}
+  }
+  return chosen?.value
+}
+function cssReader(nodes) {
+  const flat = styles(nodes).replace(/\s+/g, ' ')
+  const escape = selector => selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  return {
+    has: selector => flat.includes(selector),
+    rule(selector) {
+      const match = new RegExp('(?:^|[}{,])\\s*' + escape(selector) + '\\s*(?:,|\\{)').exec(flat)
+      assert.ok(match, '缺少样式规则: ' + selector)
+      const open = match[0].endsWith('{') ? match.index + match[0].length - 1 : flat.indexOf('{', match.index + match[0].length)
+      const close = flat.indexOf('}', open)
+      assert.ok(open >= 0 && close > open, '样式规则不完整: ' + selector)
+      return flat.slice(open + 1, close).split(';').map(part => part.trim()).join(';')
+    },
+    value(selector, name) {
+      return effectiveDeclaration(this.rule(selector), name)
+    },
+  }
+}
 
 test('排版、源码和纯文本拖选时隐藏浮层，松开左键后仅对有效选区显示引用和复制', async () => {
   for (const [path,source] of [['稿.md',false],['稿.md',true],['稿.txt',false]]) {
@@ -137,21 +167,28 @@ test('Markdown 与纯文本都渲染引用浮钮，沿用宿主浮层样式并�
       assert.equal(quote.props.disabled, Boolean(lock.busy || lock.composing))
       const shell = elements(tree, node => String(node.props.className ?? '').split(/\s+/).includes('ka-writing-quote'))[0]
       assert.ok(shell, '浮钮容器应带宿主风格的引用浮层类名')
-      const css = styles(tree)
+      const css = cssReader(tree)
       assert.equal(byTag([shell],'svg').length,2)
-      assert.match(css, /\.ka-writing-quote\{[^}]*border-radius:12px/)
-      assert.match(css, /\.ka-writing-quote button\+button::before/)
-      assert.match(css, /\.ka-writing-quote\{[^}]*--dsw-alias-button-floating-fill[^}]*--dsw-elevation-panel/)
-      assert.match(css, /\.ka-writing-quote button\{[^}]*--dsw-alias-label-primary[^}]*--dsw-font-xs-13/)
+      assert.equal(css.value('.ka-writing-quote','border-radius'),'12px')
+      assert.match(css.value('.ka-writing-quote','border'), /^1px solid var\(--dsw-alias-border-l1/)
+      assert.match(css.value('.ka-writing-quote','background'), /^var\(--dsw-alias-button-floating-fill/)
+      assert.match(css.value('.ka-writing-quote','box-shadow'), /^var\(--dsw-elevation-panel/)
+      assert.equal(css.value('.ka-writing-quote button','color'),'var(--dsw-alias-label-primary)')
+      assert.equal(css.value('.ka-writing-quote button','font'),'var(--dsw-font-xs-13)')
+      assert.equal(css.value('.ka-writing-quote button','background'),'transparent')
+      assert.equal(css.value('.ka-writing-quote button','min-height'),'32px')
+      assert.equal(css.value('.ka-writing-quote button+button::before','content'),'""')
+      assert.equal(css.value('.ka-writing-quote button+button::before','width'),'1px')
+      assert.match(css.value('.ka-writing-quote button+button::before','background'), /^var\(--dsw-alias-border-l1/)
       // 窗格级按钮默认样式必须排除引用浮钮，否则会覆盖浮钮的字体、圆角、悬浮填充与焦点环。
-      for (const rule of [
-        /\.kw-pane button:not\(\.dd-swatch\):not\(\.ka-writing-quote-action\)\{/,
-        /\.kw-pane button:not\(\.dd-swatch\):not\(\.ka-writing-quote-action\):enabled:hover\{/,
-        /\.kw-pane button:not\(\.ka-writing-quote-action\):disabled\{/,
-        /\.kw-pane :is\(button,input\):not\(\.ka-writing-quote-action\):focus-visible\{/,
-      ]) assert.match(css, rule, '窗格通用按钮规则不得覆盖引用浮钮: ' + rule)
-      assert.match(css, /\.ka-writing-quote button:focus-visible\{background:var\(--dsw-alias-button-floating-hover\)\}/)
-      assert.match(css, /\.ka-writing-quote button:hover:not\(:disabled\)\{background:var\(--dsw-alias-button-floating-hover\)\}/)
+      for (const selector of [
+        '.kw-pane button:not(.dd-swatch):not(.ka-writing-quote-action)',
+        '.kw-pane button:not(.dd-swatch):not(.ka-writing-quote-action):enabled:hover',
+        '.kw-pane button:not(.ka-writing-quote-action):disabled',
+        '.kw-pane :is(button,input):not(.ka-writing-quote-action):focus-visible',
+      ]) assert.ok(css.has(selector + '{'), '窗格通用按钮规则不得覆盖引用浮钮: ' + selector)
+      assert.equal(css.value('.ka-writing-quote button:focus-visible','background'),'var(--dsw-alias-button-floating-hover)')
+      assert.equal(css.value('.ka-writing-quote button:hover:not(:disabled)','background'),'var(--dsw-alias-button-floating-hover)')
     }
   }
   m.set({busy: false, composing: false})
@@ -456,9 +493,12 @@ test('窄栏浮层跟随系统主题，工具栏和底栏留在滚动正文之�
   button(render(),'另存副本').props.onClick({currentTarget:null})
   const tree=render()
   const dialog=elements(tree,node=>node.props.role==='dialog')[0]
-  assert.doesNotMatch(dialog.props.style.background,/#fff|white/i)
-  assert.match(styles(tree),/\.kw-pane[^{}]*footer[^{}]*\{[^}]*flex-shrink:0/)
-  assert.match(styles(tree),/\.kw-recovery\{[^}]*max-height:[^}]*overflow:auto/)
+  assert.match(dialog.props.style.background,/^var\(--dsw-alias-bg-layer-1/)
+  assert.match(dialog.props.style.border,/var\(--dsw-alias-border-l1/)
+  const css=cssReader(tree)
+  assert.equal(css.value('.kw-pane footer','flex-shrink'),'0')
+  assert.equal(css.value('.kw-recovery','max-height'),'35%')
+  assert.equal(css.value('.kw-recovery','overflow'),'auto')
 })
 
 test('宿主工具栏、菜单与副本弹窗保留定位和焦点', async () => {

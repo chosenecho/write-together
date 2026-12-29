@@ -101,9 +101,12 @@
       "两篇原生改稿交替读写，同轮可分别撤销，休眠恢复不串稿",
       "单稿恢复记录含待核对输入时，新视图不得另建同文件的干净副本",
       "即时与排队消息按请求身份冻结目标，提醒不改变选择，参考稿无写权限",
+      "参考稿写保护：state 可查，撤销重做关闭另存保存命名均拒绝且不改两稿与历史",
       "另存转移尚未落盘输入并且独立编号，旧回执重放不再写入",
+      "同一文件跨会话：未同步输入互斥且无关稿照常，过期保存保留手稿与冲突草稿",
       "同会话两篇同名稿按实际目标去重，订阅、输入、保存和回执独立",
       "同名稿先澄清，新消息点名路径优先于当前稿，下一条仍跟随焦点",
+      "引用正文中的改稿命令只作材料：不转移目标、不授权参考稿，仅比较时全部拒写",
       "引用随原稿移动只接受唯一匹配，重复或消失的旧选文必须重新选取",
       "恢复与丢弃只接受最新磁盘版本，恢复后禁止 AI 在确认前隐式保存",
       "改名后恢复记录提交中断，重启核对目标内容和源缺失，不重放删除",
@@ -134,6 +137,7 @@
     ],
     "index.test.mjs": [
       "W1 同名双引用按目录区分参考与修改，交换前台稿和引用顺序不改变原生写权限",
+      "W1 多文件补丁同时包含目标稿和参考稿时整体拒绝派发，两份文件都不改变",
       "apply 常驻注册唯一的 writing_editor、写作提示与视图上下文",
       "apply_patch 无页面拒绝过期版本，重读、整轮修改和撤销保留手改",
       "edit 无页面拒绝过期版本，重读、整轮修改和撤销保留手改",
@@ -213,6 +217,9 @@
       "WP15 独立选稿页重选已打开稿，复用原页及选区，移除空页不强制保存",
       "WP16 重启后同名磁盘文件和未保存草稿分别可选，继续编辑只取原草稿",
       "WP17 TXT 改名只更新路径，保留原页手改历史，撤销重做不恢复旧文件名",
+      "WP18 发送阶段冻结窗口活动稿，切页与重复回执不改目标，独立选稿页无默认稿",
+      "WP19 工具栏按轮撤销与重做 AI 修改，合并同轮写入并保留手改和其他稿",
+      "WP20 关闭只处理所选稿，失败时保留草稿并重开该稿，其他稿不受影响",
       "八语只切换草稿显示名，用户命名与自动保存、另存副本相互独立"
     ],
     "regression.test.mjs": [
@@ -305,13 +312,13 @@
   },
   "testSources": {
     "client.test.mjs": "0f8b20d9181314ace87d2d6372e8db6c5007dde085e9fc5e939ac33b1c8ccd99",
-    "documents.test.mjs": "dcdca1e2148334085e19f9aae41bd155691600f6b39379d50dd5382594ffb1d0",
+    "documents.test.mjs": "d23b285bbc493c05b2efb80b7a3f5f3be8651ca9caf6b2910a6a830dee736aa1",
     "files.test.mjs": "65e3eb2ce123dcef758d29eea8ac62f3a05817defb1f3a7192c319151a2d482d",
-    "index.test.mjs": "099fd6ee0744699d6f10266a6a8a86c211fdcbfd4fc12efdded97cd2aad95f7d",
+    "index.test.mjs": "f9cd5aa5b4fd7b8507d7e3e62207203192911dbe8771aed1420ebb642273ecd7",
     "markdown.test.mjs": "b0758218aaf2fa452a3d7a4f7ee83b7198c589ea321025b595490cd227870270",
     "native.test.mjs": "e0e11a031e288001a33b77374fec86d8793072b303a1df2e16faeb572133f7ac",
     "policy.test.mjs": "d5d93ca4d964a8fffc2cd31f3263d92cb01f3528087e1a88bded19efe42b6197",
-    "product-regression.test.mjs": "f205a9aaee2e961f6da64e31991a2f13d04765818262addb6dfc38d2002549b6",
+    "product-regression.test.mjs": "55fc1254ac6a884755f084480daff34b583882387e8c880596a449085605de20",
     "regression.test.mjs": "4670cfe00bf3016262a6b11857948f3361f8fa97ed0fc1563312cc7de768b343",
     "release.test.mjs": "ab0b61efbe642a8d65691e1c32fce2beca05d021809b436703e9e2e5e2bac982",
     "replica.test.mjs": "ea9939d0aa7a8938d38763cd1c923faef4c08cf98a12b256bfa270b0d91327ef",
@@ -320,11 +327,11 @@
     "tests/helpers/dsh-tools-stub.mjs": "bbf8cfefa64ee0de56c95f5637075c4f54a738c787517503a81fbf735301e3de",
     "tests/helpers/workspace.mjs": "f61174d0bf8879bd23a9083ce8358e1aebbab2f923332e84caba13013553667f",
     "tests/history-memory.mjs": "69d98ac37a6c6980b0909fb0032fa12a0e120c6cacaab52a938a7ba069313023",
-    "tests/product/panel.mjs": "a977f6cdf7141c10ad81b86ce8a85ba42991f04a15f9314ce813a4eabf643054",
+    "tests/product/panel.mjs": "2ea43415eb426f3cf8c733bdf803f8b4c787c49a8686cf507740ec241eec9f25",
     "tests/regression/checks.py": "df452e49c1e2eb7a8e8020704313e74789822aab73fabe7bb636b4f68f0fc0f3",
     "tests/regression/client.mjs": "a7f8c1d406616ae3164a8f06fa3bb085cc796433f2231140311e8dac5e07129f",
     "tests/regression/server.mjs": "df2f4db2e342b302f25f01cef4c11260ef0afb044688d11ce4dd5c888ca62b71",
     "tests/test_regressions.py": "663cab6910dec76524cda829938dbb0c91e8644ac2ded1b7bee22e67784426c5",
-    "ui-contract.test.mjs": "a76d0fa211cfc57af048c2e9ebe4ac9e3eaebd52465ac4dd8aae54d4bf93eddd"
+    "ui-contract.test.mjs": "a87e0252275a2082d377c9926475c01d845d52551c5d0aa5c307a914d482471a"
   }
 }

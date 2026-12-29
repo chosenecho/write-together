@@ -94,7 +94,8 @@ export function panel(t,ws){
     globalThis[name]=value
     t.after(()=>{if(previous)Object.defineProperty(globalThis,name,previous);else delete globalThis[name]})
   }
-  const slots=new Map(),tabs=[],calls=[],quotes=[],clipboard=[],storage=new Map(),listeners=new Set()
+  const slots=new Map(),tabs=[],calls=[],quotes=[],clipboard=[],storage=new Map(),listeners=new Set(),closeHandlers=[]
+  let nextTab=0
   const document=Object.assign(new EventTarget(),{documentElement:{lang:'zh'}})
   const window=Object.assign(new EventTarget(),{document,navigator:{clipboard:{writeText:text=>clipboard.push(text)}},
     localStorage:{get length(){return storage.size},key:i=>[...storage.keys()][i],
@@ -131,7 +132,7 @@ export function panel(t,ws){
   const ctx={locale,remote:transport,inject:(deps,fn)=>{assert.deepEqual(deps,['remote:writingTogether']);return fn(ctx)},effect:fn=>fn(),on(){},
     slots:{inject:(_,fn)=>fn(),register:({name},fn)=>slots.set(name,fn)},
     sidebarRightTabs:{register(){}},sidebarRight:{
-      registerCloseHandler(){},tabsIn:()=>tabs,active:()=>active,isExpanded:()=>true,
+      registerCloseHandler(kind,handler){closeHandlers.push({kind,handler})},tabsIn:()=>tabs,active:()=>active,isExpanded:()=>true,
       focus(id){active=tabs.find(tab=>tab.id===id)},
       openTabIn(sid,kind,nav){host.add(nav.params.writing)}
     }}
@@ -142,19 +143,35 @@ export function panel(t,ws){
   function Menu({anchor,open,items,onSelect}){
     return [anchor,open&&items.map(({id,label})=>react.createElement('button',{role:'menuitem',onClick:()=>onSelect(id)},label))]
   }
-  const host={slots,calls,quotes,clipboard,tabs,get active(){return active},
+  const host={slots,calls,quotes,clipboard,tabs,closeHandlers,get active(){return active},
     activate(tab){ctx.sidebarRight.focus(tab.id)},
+    closeTab(tab){
+      const index=tabs.indexOf(tab)
+      if(index<0)return
+      // The host hides the tab before running close handlers; render once so the
+      // mounted view reports itself hidden before the handler saves and hides.
+      tab.visible=false
+      tab.renderView?.()
+      tabs.splice(index,1)
+      if(active===tab)active=tabs[index]??tabs[index-1]??undefined
+      for(const item of closeHandlers)if(item.kind===tab.kind)return item.handler('s',tab)
+    },
     language(lang){
       assert.ok(listeners.size)
       document.documentElement.lang=lang
       for(const notify of listeners)notify()
     },
     add(id){
-      const tab={kind:'writing',id:String(tabs.length),contentId:String(tabs.length),visible:true,navigation:{params:{writing:id}}}
+      const number=nextTab++
+      const tab={kind:'writing',id:String(number),contentId:String(number),visible:true,navigation:{params:{writing:id}}}
       tab.actions={close:()=>tabs.splice(tabs.indexOf(tab),1)}
       tabs.push(tab)
       active=tab
       return tab
+    },
+    mountSlot(name,props){
+      assert.ok(slots.has(name),name)
+      return rendererHost.render('slot:'+name,slots.get(name),props)
     },
     mount(tab){
       const props={sessionId:'s',useTabInfo:()=>({tab}),inputActions:{insertQuote(text,summary){
@@ -170,7 +187,7 @@ export function panel(t,ws){
       }
       const button=label=>find(n=>n.type==='button'&&(n['aria-label']??n.text)===label)
       const body=()=>find(n=>n.type==='textarea')
-      return {render,find,button,body,tab,title,
+      const view={render,find,button,body,tab,title,
         click(label){
           const node=button(label)
           assert.ok(!node.disabled,label)
@@ -188,6 +205,8 @@ export function panel(t,ws){
           target.setSelectionRange(start,end)
           node.onSelect({target})
         }}
+      tab.renderView=render
+      return view
     }}
   createClient(name=>name==='react'?react:{Menu,Modal},undefined,window,{}).apply(ctx)
   return host
