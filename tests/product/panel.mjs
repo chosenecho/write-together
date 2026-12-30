@@ -84,8 +84,13 @@ function renderer(){
   return {react,render,dispose:()=>roots.forEach(components=>components.forEach(cleanup))}
 }
 
+const timerTests=new WeakSet()
 export function panel(t,ws){
-  t.mock.timers.enable({apis:['setTimeout']})
+  // A test may mount several independent panels (for example a seeded property loop).
+  if(!timerTests.has(t)){
+    t.mock.timers.enable({apis:['setTimeout']})
+    timerTests.add(t)
+  }
   for(const [name,value] of Object.entries({
     ResizeObserver:class {observe(){} disconnect(){}},
     requestAnimationFrame:fn=>queueMicrotask(fn)
@@ -101,7 +106,7 @@ export function panel(t,ws){
     localStorage:{get length(){return storage.size},key:i=>[...storage.keys()][i],
       setItem:(k,v)=>storage.set(k,v),getItem:k=>storage.get(k)??null,removeItem:k=>storage.delete(k)}})
   window.sessionStorage=window.localStorage
-  let active,words
+  let active,words,mounted='s'
   const locale={
     register(name,dictionary){words=dictionary},
     bind:()=> (key,args)=>words[document.documentElement.lang][key].replace(/\{(\w+)\}/g,(_,k)=>args[k]),
@@ -133,6 +138,7 @@ export function panel(t,ws){
     sessions:{binding:sid=>sid==='s'&&host.session?{session:host.session}:undefined},
     slots:{inject:(_,fn)=>fn(),register:({name},fn)=>slots.set(name,fn)},
     sidebarRightTabs:{register(){}},sidebarRight:{
+      mounted:{getSnapshot:()=>mounted},
       registerCloseHandler(kind,handler){closeHandlers.push({kind,handler})},tabsIn:()=>tabs,active:()=>active,isExpanded:()=>true,
       focus(id){active=tabs.find(tab=>tab.id===id)},
       openTabIn(sid,kind,nav){host.add(nav.params.writing)}
@@ -149,14 +155,17 @@ export function panel(t,ws){
     closeTab(tab){
       const index=tabs.indexOf(tab)
       if(index<0)return
-      // The host hides the tab before running close handlers; render once so the
-      // mounted view reports itself hidden before the handler saves and hides.
+      // The host runs close handlers synchronously before committing removal; a
+      // thrown handler preserves the tab. Render once after removal so the mounted
+      // view reports itself hidden before the handler's save settles.
+      for(const item of closeHandlers)if(item.kind===tab.kind)item.handler('s',tab)
+      if(tabs[index]!==tab)return
       tab.visible=false
       tab.renderView?.()
       tabs.splice(index,1)
       if(active===tab)active=tabs[index]??tabs[index-1]??undefined
-      for(const item of closeHandlers)if(item.kind===tab.kind)return item.handler('s',tab)
     },
+    showSession(sid){mounted=sid},
     language(lang){
       assert.ok(listeners.size)
       document.documentElement.lang=lang
@@ -174,6 +183,7 @@ export function panel(t,ws){
       assert.ok(slots.has(name),name)
       return rendererHost.render('slot:'+name,slots.get(name),props)
     },
+    dispose(){rendererHost.dispose()},
     unmountSlot(name){
       assert.ok(slots.has(name),name)
       return rendererHost.render('slot:'+name,()=>null,{})
@@ -196,13 +206,18 @@ export function panel(t,ws){
         click(label){
           const node=button(label)
           assert.ok(!node.disabled,label)
+          // A pointer gesture reaches the React capture handlers before the click.
+          render().find(n=>n.onInputCapture)?.onPointerDownCapture?.({})
           return node.onClick()
         },
         type(value){
+          const page=render().find(n=>n.onInputCapture&&n.onKeyDownCapture)
           const node=body(),target=node.ref.current
           assert.equal(node.readOnly,false)
           target.value=value
           target.setSelectionRange(value.length,value.length)
+          // Typing fires the input capture handler on the page before its change handler.
+          page?.onInputCapture?.({target})
           node.onChange({target})
         },
         select(start,end){

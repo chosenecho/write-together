@@ -937,3 +937,293 @@ test('WP20 关闭只处理所选稿，失败时保留草稿并重开该稿，其
   assert.equal(remaining.state.dirty,true)
   assert.ok(host.calls.filter(c=>c.action==='save').every(c=>c.documentId===a.documentId))
 })
+
+test('WP21 切到乙后后台关闭甲保存失败，不抢焦点且甲草稿可取回',async t=>{
+  const ws=workspace(t),host=panel(t,ws)
+  const path='A/story.txt',other='B/story.txt'
+  ws.put('/work/'+path,'甲')
+  ws.put('/work/'+other,'乙')
+  const a=await ws.rpc('openDocument',{path}),b=await ws.rpc('openDocument',{path:other})
+  const va=await mount(host,a.documentId),vb=await mount(host,b.documentId)
+  va.type('甲手改'); vb.type('乙手改')
+  await drain(); va.render(); vb.render()
+  // 已切走：乙是关闭后台甲时的活动页。
+  host.activate(vb.tab)
+  assert.equal(host.active,vb.tab)
+  const write=ws.fs.writeText
+  ws.fs.writeText=(...args)=>{
+    if(args[0]==='/work/'+path)throw Error('磁盘只读')
+    return write(...args)
+  }
+  host.closeTab(va.tab)
+  for(let i=0;i<6;i++)await drain()
+  assert.equal(host.tabs.length,1,'已切走时关闭失败不重新展开甲，焦点留在乙')
+  assert.equal(host.tabs[0]===vb.tab,true,'仅保留乙标签')
+  assert.equal(host.active===vb.tab,true,'活动乙时后台甲关闭失败不得抢焦点')
+  assert.equal(ws.stats.writes.length,0,'失败关闭与保留草稿都不写入磁盘')
+  assert.deepEqual([ws.read(path),ws.read(other)],['甲','乙'])
+  const failed=await ws.rpc('snapshot',{documentId:a.documentId})
+  assert.equal(failed.state.text,'甲手改','甲的草稿保留')
+  assert.equal(failed.state.dirty,true)
+  assert.match(failed.state.status,/核对|只读|保存/)
+  const kept=await ws.rpc('snapshot',{documentId:b.documentId})
+  assert.equal(kept.state.text,'乙手改')
+  assert.equal(kept.state.dirty,true)
+  assert.equal(kept.hidden,false)
+  assert.equal(vb.body().value,'乙手改')
+  assert.match(status(vb),/未保存/)
+  assert.ok(host.calls.filter(c=>c.action==='save').every(c=>c.documentId===a.documentId),'后台失败不触发对乙的保存')
+  // 甲可取回：用户经乙的「打开文稿」重新选择甲，恢复未保存草稿且不覆盖磁盘。
+  ws.fs.writeText=write
+  vb.click('打开文稿')
+  vb.render()
+  await drain()
+  const row=options(vb).find(n=>n.title===path)
+  assert.ok(row,'甲仍在工作区列表中可取回')
+  row.onClick()
+  for(let i=0;i<4;i++)await drain()
+  assert.equal(host.tabs.length,2)
+  const reopened=host.tabs.find(tab=>tab!==vb.tab)
+  assert.equal(reopened.navigation.params.writing,a.documentId)
+  assert.equal(host.active,reopened,'用户主动打开甲后聚焦甲')
+  const restored=host.mount(reopened)
+  restored.render()
+  await drain()
+  assert.equal(restored.body().value,'甲手改','取回甲显示未保存草稿')
+  assert.equal(restored.title()['data-writing-title'],a.documentId)
+  assert.equal(vb.body().value,'乙手改','取回甲不改变乙的正文和草稿')
+  assert.equal((await ws.rpc('snapshot',{documentId:b.documentId})).state.dirty,true)
+  assert.deepEqual([ws.read(path),ws.read(other)],['甲','乙'])
+  assert.equal(ws.stats.writes.length,0)
+  host.dispose()
+  await ws.service.dispose()
+  for(let i=0;i<3;i++)await drain()
+})
+
+test('WP22 关闭甲途中切到乙继续输入，保存失败后不抢回乙的焦点',{timeout:15000},async t=>{
+  const ws=workspace(t),host=panel(t,ws)
+  const path='A/story.txt',other='B/story.txt'
+  ws.put('/work/'+path,'甲')
+  ws.put('/work/'+other,'乙')
+  const a=await ws.rpc('openDocument',{path}),b=await ws.rpc('openDocument',{path:other})
+  const va=await mount(host,a.documentId),vb=await mount(host,b.documentId)
+  va.type('甲手改'); vb.type('乙手改')
+  await drain(); va.render(); vb.render()
+  host.activate(va.tab)
+  va.render()
+  assert.equal(host.active,va.tab)
+  const gate=Promise.withResolvers(),started=Promise.withResolvers()
+  t.after(gate.resolve)
+  const write=ws.fs.writeText
+  ws.fs.writeText=async(...args)=>{
+    if(args[0]==='/work/'+path){
+      started.resolve()
+      await gate.promise
+      throw Error('磁盘只读')
+    }
+    return write(...args)
+  }
+  host.closeTab(va.tab)
+  await started.promise
+  await drain()
+  assert.equal(host.active,vb.tab,'宿主移除甲后暂落乙')
+  // 关闭的保存结果返回前，用户切到乙并继续输入。
+  host.activate(vb.tab)
+  vb.type('乙手改续')
+  vb.render()
+  await drain()
+  gate.resolve()
+  for(let i=0;i<8;i++)await drain()
+  assert.equal(host.tabs.length,1,'切走后不重新展开甲标签')
+  assert.equal(host.tabs[0]===vb.tab,true,'仅保留乙标签')
+  assert.equal(host.active===vb.tab,true,'保存失败发生在切走之后，不抢回焦点')
+  assert.equal(vb.body().value,'乙手改续')
+  assert.match(status(vb),/未保存/)
+  const failed=await ws.rpc('snapshot',{documentId:a.documentId})
+  assert.equal(failed.state.text,'甲手改')
+  assert.equal(failed.state.dirty,true)
+  const kept=await ws.rpc('snapshot',{documentId:b.documentId})
+  assert.equal(kept.state.text,'乙手改续')
+  assert.equal(kept.state.dirty,true)
+  assert.equal(kept.hidden,false)
+  assert.deepEqual([ws.read(path),ws.read(other)],['甲','乙'])
+  assert.equal(ws.stats.writes.length,0)
+  assert.ok(host.calls.filter(c=>c.action==='save').every(c=>c.documentId===a.documentId))
+  ws.fs.writeText=write
+  host.dispose()
+  await ws.service.dispose()
+  for(let i=0;i<3;i++)await drain()
+})
+
+test('WP23 关闭保存未决时切走会话，不在甲所在会话跨会话激活甲',{timeout:15000},async t=>{
+  const ws=workspace(t),host=panel(t,ws)
+  const path='A/story.txt',other='B/story.txt'
+  ws.put('/work/'+path,'甲')
+  ws.put('/work/'+other,'乙')
+  const a=await ws.rpc('openDocument',{path}),b=await ws.rpc('openDocument',{path:other})
+  const va=await mount(host,a.documentId),vb=await mount(host,b.documentId)
+  va.type('甲手改'); vb.type('乙手改')
+  await drain(); va.render(); vb.render()
+  host.activate(va.tab)
+  const gate=Promise.withResolvers(),started=Promise.withResolvers()
+  t.after(gate.resolve)
+  const write=ws.fs.writeText
+  ws.fs.writeText=async(...args)=>{
+    if(args[0]==='/work/'+path){
+      started.resolve()
+      await gate.promise
+      throw Error('磁盘只读')
+    }
+    return write(...args)
+  }
+  host.closeTab(va.tab)
+  await started.promise
+  await drain()
+  // 保存未决时用户切到另一个会话，甲所在会话不再在屏幕上。
+  host.showSession('other')
+  gate.resolve()
+  for(let i=0;i<8;i++)await drain()
+  assert.equal(host.tabs.length,1,'切走会话后不在甲所在会话重新展开标签')
+  assert.equal(host.tabs[0]===vb.tab,true,'仅保留乙标签')
+  assert.ok(host.calls.filter(c=>c.action==='save').every(c=>c.documentId===a.documentId))
+  const failed=await ws.rpc('snapshot',{documentId:a.documentId})
+  assert.equal(failed.state.text,'甲手改')
+  assert.equal(failed.state.dirty,true)
+  const kept=await ws.rpc('snapshot',{documentId:b.documentId})
+  assert.equal(kept.state.text,'乙手改')
+  assert.equal(kept.state.dirty,true)
+  assert.deepEqual([ws.read(path),ws.read(other)],['甲','乙'])
+  assert.equal(ws.stats.writes.length,0)
+  ws.fs.writeText=write
+  host.dispose()
+  await ws.service.dispose()
+  for(let i=0;i<3;i++)await drain()
+})
+
+function seeded(seed){
+  let state=seed>>>0
+  return ()=>{
+    state=(state+0x6D2B79F5)>>>0
+    let t=state
+    t=Math.imul(t^(t>>>15),t|1)
+    t^=t+Math.imul(t^(t>>>7),t|61)
+    return ((t^(t>>>14))>>>0)/4294967296
+  }
+}
+function propertySeed(){
+  const raw=process.env.TEST_SEED
+  if(raw===undefined)return 0x5eed1234
+  if(!/^\d+$/.test(raw)||Number(raw)>0xFFFFFFFF)throw Error('TEST_SEED 须为十进制 uint32')
+  return Number(raw)
+}
+
+test('Property 随机切页与后台关闭失败保持活动稿、双稿草稿和磁盘隔离',{timeout:15000},async t=>{
+  const seed=propertySeed(),random=seeded(seed)
+  const plans=[
+    {activeIsA:false,failSave:true,switchDuringSave:false},
+    {activeIsA:false,failSave:true,switchDuringSave:false},
+    {activeIsA:true,failSave:true,switchDuringSave:false},
+    {activeIsA:true,failSave:true,switchDuringSave:true},
+    {activeIsA:true,failSave:false,switchDuringSave:false},
+    {activeIsA:false,failSave:false,switchDuringSave:false},
+  ]
+  for(let i=plans.length-1;i>0;i--){
+    const j=Math.floor(random()*(i+1))
+    ;[plans[i],plans[j]]=[plans[j],plans[i]]
+  }
+  for(const [sample,plan] of plans.entries()){
+    const aText='甲改'+sample+'-'+Math.floor(random()*10000)
+    const bText='乙改'+sample+'-'+Math.floor(random()*10000)
+    const openBFirst=random()<0.5
+    const params={...plan,aText,bText,openBFirst}
+    const where=what=>`seed=${seed} sample=${sample} ${what} case=${JSON.stringify(params)}`
+    const ws=workspace(t),host=panel(t,ws)
+    const path=A,other=B
+    ws.put('/work/'+path,'甲原')
+    ws.put('/work/'+other,'乙原')
+    const a=await ws.rpc('openDocument',{path}),b=await ws.rpc('openDocument',{path:other})
+    let va,vb
+    if(openBFirst){vb=await mount(host,b.documentId);va=await mount(host,a.documentId)}
+    else{va=await mount(host,a.documentId);vb=await mount(host,b.documentId)}
+    va.type(aText); vb.type(bText)
+    await drain(); va.render(); vb.render()
+    const active=plan.activeIsA?va:vb
+    host.activate(active.tab)
+    active.render()
+    const write=ws.fs.writeText
+    const gate=Promise.withResolvers(),started=Promise.withResolvers()
+    t.after(gate.resolve)
+    ws.fs.writeText=async(...args)=>{
+      if(plan.failSave&&args[0]==='/work/'+path){
+        started.resolve()
+        await gate.promise
+        throw Error('磁盘只读')
+      }
+      return write(...args)
+    }
+    host.closeTab(va.tab)
+    if(plan.failSave)await started.promise
+    else for(let i=0;i<4;i++)await drain()
+    if(plan.switchDuringSave){
+      host.activate(vb.tab)
+      vb.type(bText)
+      vb.render()
+      await drain()
+    }
+    gate.resolve()
+    for(let i=0;i<8;i++)await drain()
+    assert.equal(host.tabs.includes(vb.tab),true,where('乙标签保留'))
+    assert.equal(vb.body().value,bText,where('乙正文保留'))
+    const kept=await ws.rpc('snapshot',{documentId:b.documentId})
+    assert.equal(kept.state.text,bText,where('乙草稿保留'))
+    assert.equal(kept.state.dirty,true,where('乙仍为未保存'))
+    assert.equal(kept.hidden,false,where('乙不被隐藏'))
+    if(plan.failSave){
+      assert.deepEqual([ws.read(path),ws.read(other)],['甲原','乙原'],where('失败不写入任一磁盘文件'))
+      const failed=await ws.rpc('snapshot',{documentId:a.documentId})
+      assert.equal(failed.state.text,aText,where('甲草稿保留'))
+      assert.equal(failed.state.dirty,true,where('甲仍为未保存'))
+      assert.ok(host.calls.filter(c=>c.action==='save').every(c=>c.documentId===a.documentId),where('失败不触发对乙的保存'))
+      if(plan.activeIsA&&!plan.switchDuringSave){
+        assert.equal(host.tabs.length,2,where('未切走时恢复甲标签'))
+        const reopened=host.tabs.find(tab=>tab!==vb.tab)
+        assert.equal(reopened?.navigation.params.writing,a.documentId,where('恢复的是甲'))
+        assert.equal(host.active,reopened,where('未切走时恢复原稿视图并保持活动'))
+        const restored=host.mount(reopened)
+        restored.render(); await drain()
+        assert.equal(restored.body().value,aText,where('恢复的甲显示草稿'))
+        assert.equal(ws.stats.writes.length,0,where('失败关闭无成功写入'))
+      }else{
+        assert.deepEqual(host.tabs,[vb.tab],where('切走后不重新展开甲'))
+        assert.equal(host.active,vb.tab,where('切走后乙保持活动'))
+        assert.equal(ws.stats.writes.length,0,where('失败关闭无成功写入'))
+        if(!plan.activeIsA){
+          ws.fs.writeText=write
+          vb.click('打开文稿')
+          vb.render(); await drain()
+          const row=options(vb).find(n=>n.title===path)
+          assert.ok(row,where('甲仍在列表可取回'))
+          row.onClick()
+          for(let i=0;i<4;i++)await drain()
+          const reopened=host.tabs.find(tab=>tab!==vb.tab)
+          assert.equal(reopened?.navigation.params.writing,a.documentId,where('主动重开取回同一甲文稿'))
+          const restored=host.mount(reopened)
+          restored.render(); await drain()
+          assert.equal(restored.body().value,aText,where('取回甲显示草稿'))
+          assert.deepEqual([ws.read(path),ws.read(other)],['甲原','乙原'],where('取回草稿不改磁盘'))
+          assert.equal(ws.stats.writes.length,0,where('取回不产生写入'))
+        }
+      }
+    }else{
+      assert.deepEqual(host.tabs,[vb.tab],where('成功关闭甲后只留乙标签'))
+      assert.equal(host.active,vb.tab,where('成功关闭后乙保持活动'))
+      assert.deepEqual([ws.read(path),ws.read(other)],[aText,'乙原'],where('成功关闭只保存甲'))
+      assert.deepEqual(ws.stats.writes.map(w=>w.path),['/work/'+path],where('成功关闭只写一次甲'))
+      assert.equal((await ws.rpc('snapshot',{documentId:a.documentId})).hidden,true,where('成功关闭隐藏甲'))
+    }
+    ws.fs.writeText=write
+    host.dispose()
+    await ws.service.dispose()
+    for(let i=0;i<3;i++)await drain()
+  }
+})

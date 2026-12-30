@@ -1,0 +1,34 @@
+[
+  {
+    "id": "close-steals-focus",
+    "file": "client.js",
+    "before": "      void m?.close(()=>queueMicrotask(()=>{\n        // Restore the closed view only when the user was on it and has not moved on.\n        if(!wasActive||userEpoch!==userAtClose)return\n        try{\n          if(side.mounted.getSnapshot()!==sid||activeTab(sid)!==fallback)return\n        }catch{return}\n        activate(sid,id)\n",
+    "after": "      void m?.close(()=>queueMicrotask(()=>{\n        activate(sid,id)\n",
+    "test": "product-regression.test.mjs",
+    "name": "WP21 切到乙后后台关闭甲保存失败，不抢焦点且甲草稿可取回"
+  },
+  {
+    "id": "close-never-restores",
+    "file": "client.js",
+    "before": "          if(side.mounted.getSnapshot()!==sid||activeTab(sid)!==fallback)return\n        }catch{return}\n        activate(sid,id)\n      })).then(hidden=>{",
+    "after": "          if(side.mounted.getSnapshot()!==sid||activeTab(sid)!==fallback)return\n        }catch{return}\n        return\n      })).then(hidden=>{",
+    "test": "product-regression.test.mjs",
+    "name": "WP20 关闭只处理所选稿，失败时保留草稿并重开该稿，其他稿不受影响"
+  },
+  {
+    "id": "close-ignores-pending-switch",
+    "file": "client.js",
+    "before": "        if(!wasActive||userEpoch!==userAtClose)return\n        try{\n          if(side.mounted.getSnapshot()!==sid||activeTab(sid)!==fallback)return\n        }catch{return}\n        activate(sid,id)\n",
+    "after": "        if(!wasActive)return\n        activate(sid,id)\n",
+    "test": "product-regression.test.mjs",
+    "name": "WP22 关闭甲途中切到乙继续输入，保存失败后不抢回乙的焦点"
+  },
+  {
+    "id": "close-restores-after-session-switch",
+    "file": "client.js",
+    "before": "        if(!wasActive||userEpoch!==userAtClose)return\n        try{\n          if(side.mounted.getSnapshot()!==sid||activeTab(sid)!==fallback)return\n        }catch{return}\n        activate(sid,id)\n",
+    "after": "        if(!wasActive||userEpoch!==userAtClose)return\n        activate(sid,id)\n",
+    "test": "product-regression.test.mjs",
+    "name": "WP23 关闭保存未决时切走会话，不在甲所在会话跨会话激活甲"
+  }
+]

@@ -68,6 +68,8 @@
     }
   },
   "scripts": {
+    "test:mutation": "python -X utf8 -B tests/regression/probes.py mutation",
+    "test:property": "python -X utf8 -B tests/regression/probes.py property",
     "regression": "python -X utf8 -B tests/regression/run.py",
     "baseline:update": "python -X utf8 -B tests/regression/run.py --update",
     "check": "node tests/check-plugin.mjs",
