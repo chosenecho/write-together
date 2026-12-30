@@ -73,7 +73,8 @@
     "check": "node tests/check-plugin.mjs",
     "test": "npm --prefix markdown ci --ignore-scripts && node --test *.test.mjs",
     "build:editor": "npm --prefix markdown ci --ignore-scripts && npm --prefix markdown run build",
-    "test:host": "python -B tests/host/run.py"
+    "test:host": "python -B tests/host/run.py",
+    "test:host:failure": "python -B tests/host/failure.py"
   },
   "peerDependencies": {
     "@deepseek-ai/dsh-home-paths": "0.4.1-alpha.1",

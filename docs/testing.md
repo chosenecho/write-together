@@ -130,7 +130,11 @@ python -B tests/host/stress.py
 
 - `files.test.mjs`、`policy.test.mjs` 及共享工作区/面板夹具核对 `writeText` 第三参 `{createMode: 0o644, expected}`、后续信号和实时沙箱参数仍原样传递。新建为 `createIfAbsent`，保存为 `replaceIfVersion`；同名、版本冲突和只读拒绝时不改写。只补 `createMode` 会丢掉 `expected` 保护；夹具显式拒绝旧式第三参并检查保留字段。
 - WP18 用公开会话接口模拟输入框发起 `beginSubmission` 和确认接收。每次确认都应使用本次句柄的请求 ID 和调用时冻结的目标。覆盖重复确认、废弃重试、切页、独立选稿页和同会话实例换代。真实窗口、排队和重连另行记录。
-- `npm run test:host` 默认使用 PTC。通过 `npm run test:host -- --preset standard` 对照传统模式。脚本模型先检查实际入口，PTC 把每项调用交给原生 `run_code`，保留外层结果并核对内部返回和文件。W10 另验同名新建失败后同一程序、同轮后续程序不得新建副本，下一轮可重新发起。仅外层执行成功不算通过。
+- `npm run test:host` 默认使用 PTC。通过 `npm run test:host -- --preset standard` 对照传统模式。脚本模型先检查实际入口，PTC 把每项调用交给原生 `run_code`，保留外层结果并核对内部返回和文件。
+
+#### W10 隔离宿主失败专项
+
+在仓根用宿主测试环境运行 `npm run test:host:failure`，加 `-- --preset standard` 对照传统模式。脚本模型在第一条用户消息中发起两次工具调用。默认模式的第一个 `run_code` 在同名新建失败后继续尝试换名新建和原生 `write`，逐条核对三次内部回执。第二个程序须被宿主直接拒绝。传统模式直接尝试同名和换名新建。两种模式都要确认原稿字节不变、被拒路径不存在，第二条用户消息可新建并保存正确正文。缺少调用、缺少回执或只有外层成功都判失败。补名、保存后展示失败和未写入后重读的例外由原有测试覆盖。
 
 ## 多文稿与免填路径验收
 
