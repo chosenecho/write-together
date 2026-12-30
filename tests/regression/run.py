@@ -11,7 +11,6 @@ import sys
 import tarfile
 import tempfile
 
-from checks import artifacts, verify_package
 from compare import blockers, compare, manifest
 
 HERE = Path(__file__).resolve().parent
@@ -46,7 +45,26 @@ def copy_worktree(target):
             shutil.copyfile(source, dest)
 
 
+def pack_record(output, pkg):
+    """npm 11 emits an array, npm 12 keys each record by package name."""
+    data = json.loads(output)
+    name = pkg['name']
+    if isinstance(data, list) and len(data) == 1:
+        record = data[0]
+    elif isinstance(data, dict) and list(data) == [name]:
+        record = data[name]
+    else:
+        raise ValueError(f'npm pack must return exactly one record for {name}')
+    if not isinstance(record, dict) or any(record.get(k) != pkg[k] for k in ('name', 'version')):
+        raise ValueError('npm pack identity differs from the candidate')
+    if record.get('filename') != f"{name}-{pkg['version']}.tgz" or not record.get('integrity'):
+        raise ValueError('Unexpected npm pack filename or missing integrity')
+    return record
+
+
 def run(temp, report, args):
+    from checks import artifacts, verify_package
+
     work = temp / "source"
     copy_worktree(work)
     kit = work / "tests/regression"
@@ -104,10 +122,8 @@ def run(temp, report, args):
     if any(report["steps"].values()):
         raise RuntimeError("Failed test process, see report")
 
-    packed = json.loads(step("L2 npm pack", NPM, "pack", "--ignore-scripts", "--json",
-                             "--pack-destination", temp, capture=True))[0]
-    if (packed["name"], packed["version"]) != (PACKAGE, pkg["version"]):
-        raise ValueError("npm pack identity differs from the candidate")
+    packed = pack_record(step("L2 npm pack", NPM, "pack", "--ignore-scripts", "--json",
+                              "--pack-destination", temp, capture=True), pkg)
     report["packageIntegrity"] = packed["integrity"]
     tarball = temp / packed["filename"]
     integrity = "sha512-" + base64.b64encode(hashlib.sha512(tarball.read_bytes()).digest()).decode()

@@ -21,11 +21,12 @@ def manifest(root, package, cases):
     for file, name in sorted(map(identity, cases)):
         grouped.setdefault(file, []).append(name)
     paths = {root / file for file in grouped}
+    paths.add(root / "tests/regression/mutations.json")
     paths.update((root / "tests/product").rglob("*"))
     paths.update((root / "tests").glob("*.mjs"))
     paths.update((root / "tests/helpers").rglob("*.mjs"))
-    for script in ("client.mjs", "server.mjs", "tool-shim.mjs", "checks.py"):
-        paths.add(root / "tests/regression" / script)
+    paths.update((root / "tests/regression").glob("*.py"))
+    paths.update((root / "tests/regression").glob("*.mjs"))
     return {
         "schema": 1,
         "package": package,

@@ -22,3 +22,5 @@ jobs:
         run: python -m pip install --disable-pip-version-check PyYAML==6.0.2 playwright==1.61.0
       - name: L0-L2 regression and baseline comparison
         run: npm run regression
+      - name: Check targeted mutations
+        run: npm run test:mutation

@@ -200,6 +200,7 @@
       "工作区写入携带实时会话沙箱策略，只读策略拒绝保存与新建，无会话时拒绝写入"
     ],
     "product-regression.test.mjs": [
+      "Property 随机切页与后台关闭失败保持活动稿、双稿草稿和磁盘隔离",
       "WP01 同名选稿按目录与活动行打开，首字符和手改撤销只作用于所选稿",
       "WP02 同名双稿交错保存，迟到回执与重放不抢标签、不确认更新输入",
       "WP03 同名同句选第二处，复制、跨稿引用和中英切换保留来源与完整选文",
@@ -220,6 +221,9 @@
       "WP18 发送阶段冻结窗口活动稿，切页与重复回执不改目标，独立选稿页无默认稿",
       "WP19 工具栏按轮撤销与重做 AI 修改，合并同轮写入并保留手改和其他稿",
       "WP20 关闭只处理所选稿，失败时保留草稿并重开该稿，其他稿不受影响",
+      "WP21 切到乙后后台关闭甲保存失败，不抢焦点且甲草稿可取回",
+      "WP22 关闭甲途中切到乙继续输入，保存失败后不抢回乙的焦点",
+      "WP23 关闭保存未决时切走会话，不在甲所在会话跨会话激活甲",
       "八语只切换草稿显示名，用户命名与自动保存、另存副本相互独立"
     ],
     "regression.test.mjs": [
@@ -318,7 +322,7 @@
     "markdown.test.mjs": "b0758218aaf2fa452a3d7a4f7ee83b7198c589ea321025b595490cd227870270",
     "native.test.mjs": "e0e11a031e288001a33b77374fec86d8793072b303a1df2e16faeb572133f7ac",
     "policy.test.mjs": "d5d93ca4d964a8fffc2cd31f3263d92cb01f3528087e1a88bded19efe42b6197",
-    "product-regression.test.mjs": "55fc1254ac6a884755f084480daff34b583882387e8c880596a449085605de20",
+    "product-regression.test.mjs": "cde6813ece6b66b7ef9ac66f9fd8c199ab18db6c51e38e1e5dbcf442eaddaed6",
     "regression.test.mjs": "4670cfe00bf3016262a6b11857948f3361f8fa97ed0fc1563312cc7de768b343",
     "release.test.mjs": "ab0b61efbe642a8d65691e1c32fce2beca05d021809b436703e9e2e5e2bac982",
     "replica.test.mjs": "ea9939d0aa7a8938d38763cd1c923faef4c08cf98a12b256bfa270b0d91327ef",
@@ -327,10 +331,17 @@
     "tests/helpers/dsh-tools-stub.mjs": "bbf8cfefa64ee0de56c95f5637075c4f54a738c787517503a81fbf735301e3de",
     "tests/helpers/workspace.mjs": "f61174d0bf8879bd23a9083ce8358e1aebbab2f923332e84caba13013553667f",
     "tests/history-memory.mjs": "69d98ac37a6c6980b0909fb0032fa12a0e120c6cacaab52a938a7ba069313023",
-    "tests/product/panel.mjs": "2ea43415eb426f3cf8c733bdf803f8b4c787c49a8686cf507740ec241eec9f25",
+    "tests/product/panel.mjs": "19257fea6f4eae171965def88cf97f940515cd8eea9bfb4082df1f3656733076",
     "tests/regression/checks.py": "df452e49c1e2eb7a8e8020704313e74789822aab73fabe7bb636b4f68f0fc0f3",
     "tests/regression/client.mjs": "09435f655c9a15e4a1767518b230aaf54744b0ea81adaf36423f991c611304ac",
+    "tests/regression/compare.py": "abbb70ac1ce2bc8457543ec3660bc1a434c25947e9a6ad0f613effe56fb1b655",
+    "tests/regression/mutations.json": "30d1e3e3562d10b7245ead7015513d82974a7f03a44f00ad473eaf5dce9a12f0",
+    "tests/regression/probes.py": "49dcc98d3ac2c687e4fe203154a5de9e1b70f5f1ac0f57d2aee75d5f05eee5ef",
+    "tests/regression/python_cases.py": "fbe13893e870831a3ac78fcafdc2bd5daea59ded94c15c290b3060dd1bb605be",
+    "tests/regression/reporter.mjs": "1272c4368ea60c34184a74b87c5a4265eea1caf0f5bb17850f15044cdba514fc",
+    "tests/regression/run.py": "6cea1dc458361f3363f4a20bb46855f4d06e6ea7fdfdc7bd23f9a817012e3c8e",
     "tests/regression/server.mjs": "df2f4db2e342b302f25f01cef4c11260ef0afb044688d11ce4dd5c888ca62b71",
+    "tests/regression/test_compare.py": "c7be6e33862951d8ab8a252bf71000b2a7efb1df6593ebef91370917065e415d",
     "tests/test_regressions.py": "663cab6910dec76524cda829938dbb0c91e8644ac2ded1b7bee22e67784426c5",
     "ui-contract.test.mjs": "a87e0252275a2082d377c9926475c01d845d52551c5d0aa5c307a914d482471a"
   }

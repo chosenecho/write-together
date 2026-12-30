@@ -561,6 +561,7 @@ export function createClient(require, makeEditor=createEditor, window=globalThis
       })
     }))
     const bindings=new Map(),listeners=new Set()
+    let userEpoch=0
     const label=(sid,tab)=>'writing:tab:'+JSON.stringify([sid,tab.contentId])
     const tabs=sid=>side.tabsIn(sid).filter(t=>t.kind===kind)
     let tick=0
@@ -576,6 +577,12 @@ export function createClient(require, makeEditor=createEditor, window=globalThis
       return bindings.get(k)
     }
     const find=(sid,id)=>tabs(sid).find(t=>binding(sid,t)===id)
+    function activeTab(sid){
+      try{
+        return side.mounted.getSnapshot()===sid?side.active?.()?.id:undefined
+      }catch{}
+    }
+    function noteUse(){userEpoch++}
     function assign(sid,tab,id){
       const k=label(sid,tab)
       bindings.set(k,id)
@@ -603,13 +610,23 @@ export function createClient(require, makeEditor=createEditor, window=globalThis
       if(tab)return side.hide(tab.id)
     }
     function closePage(sid,tab){
-      const id=binding(sid,tab)
+      const id=binding(sid,tab),wasActive=activeTab(sid)===tab.id,userAtClose=userEpoch
       bindings.delete(label(sid,tab))
       changed()
       if(!id)return
       if(focusBySession.get(sid)===id)focusBySession.delete(sid)
       const key=bookKey(sid,id==='legacy'?undefined:id),m=editors.get(key)
-      void m?.close(()=>activate(sid,id)).then(hidden=>{
+      let fallback
+      // The host removes the tab after the close handler returns; read its fallback then.
+      queueMicrotask(()=>{fallback=activeTab(sid)})
+      void m?.close(()=>queueMicrotask(()=>{
+        // Restore the closed view only when the user was on it and has not moved on.
+        if(!wasActive||userEpoch!==userAtClose)return
+        try{
+          if(side.mounted.getSnapshot()!==sid||activeTab(sid)!==fallback)return
+        }catch{return}
+        activate(sid,id)
+      })).then(hidden=>{
         if(id!=='legacy'&&!find(sid,id)&&(hidden===true||!m.snapshot().dirty))editors.delete(key)
       })
     }
@@ -907,10 +924,11 @@ export function createClient(require, makeEditor=createEditor, window=globalThis
       }}
       const page={id,sid,uid:tab.contentId,save,clearError:()=>fail(''),act,options,error,modal,busy,back,pick:pickPage,choose:(path,id)=>act('readPath',{path,id})}
       return h('div',{ref:container,onKeyDownCapture:e=>{
+        noteUse()
         if(id&&!picking&&!modal&&(e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='s'&&!e.altKey&&!e.shiftKey){
           e.preventDefault();e.stopPropagation();if(!e.nativeEvent.isComposing)save()
         }
-      },onFocusCapture:()=>focus(sid,id),onPointerDownCapture:()=>focus(sid,id),'data-writing':id,style:{height:'100%'}},
+      },onInputCapture:()=>noteUse(),onFocusCapture:()=>focus(sid,id),onPointerDownCapture:()=>{focus(sid,id);noteUse()},'data-writing':id,style:{height:'100%'}},
         id&&h('div',{hidden:picking,style:{height:'100%'}},h(Body,{...props,inputActions,key:id,m,page})),
         (!id||picking)&&h(Picker,{page,m}),
         modal&&h(['compare','discard','overwrite'].includes(modal)?SafetyDialog:NameDialog,{page,m,kind:modal}))

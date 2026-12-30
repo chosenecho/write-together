@@ -10,7 +10,8 @@ export default async function* report(events) {
     const status = data.todo ? 'TODO' : data.skip ? 'SKIP' : type === 'test:pass' ? 'PASS' : 'FAIL'
     yield JSON.stringify({
       file: relative(process.cwd(), data.file).replaceAll('\\', '/'),
-      name: data.name, status, reason: String(data.skip || data.todo || '')
+      name: data.name, status, reason: String(data.skip || data.todo || ''),
+      ...(status === 'FAIL' && {assertion: data.details?.error?.cause?.code === 'ERR_ASSERTION'})
     }) + '\n'
   }
 }
