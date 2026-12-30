@@ -79,6 +79,41 @@ test('apply 常驻注册唯一的 writing_editor、写作提示与视图上下�
   assert.equal(view.text({session: {id: 's'}}), '')
 })
 
+test('PTC 内部编辑器失败阻止同程序建稿、原生代写和本轮下一次程序，下一轮恢复',async()=>{
+  const {hooks,tools,service}=load(),agent={session:{id:'a'}},parent={token:Symbol()}
+  const event=type=>hooks.get('session/event')[0](agent.session,{type,data:{}})
+  const pre=(name,who=agent)=>hooks.get('tools/pre-execute')[0]({name,agent:who},async()=>({kind:'allow'}))
+  const create=()=>tools[0].execute({action:'create',path:'new.md',text:'x'},{agent})
+  let routed=0
+  service.route=async()=>{routed++;return {success:true}}
+  for(const outcome of [{isError:false,value:'{"success":false}'},{isError:true},{isError:false,value:'unknown'}]){
+    event('turn/start')
+    const result=hooks.get('tools/result')[0]
+    result({agent,parent,name:'read'},outcome)
+    result({agent,parent,name:'writing_editor'},{isError:false,value:'{"success":true}'})
+    assert.equal((await pre('run_code')).kind,'allow')
+    result({agent,parent,name:'writing_editor'},outcome)
+    const before=routed
+    assert.match(await create(),/停止/);assert.equal(routed,before)
+    for(const name of ['run_code','edit','write','apply_patch','pwsh'])assert.equal((await pre(name)).kind,'deny')
+    assert.equal((await pre('read')).kind,'allow')
+    assert.equal((await pre('run_code',{session:{id:'b'}})).kind,'allow')
+    event('turn/end');event('turn/start')
+    assert.equal((await pre('run_code')).kind,'allow')
+    assert.equal(JSON.parse(await create()).success,true);assert.equal(routed,before+1)
+  }
+})
+
+test('PTC 保留补名和仅展示失败的例外，宿主错误不得伪装成补名',async()=>{
+  const {hooks}=load(),agent={session:{id:'s'}}
+  const settle=(value,isError=false)=>hooks.get('tools/result')[0]({agent,name:'writing_editor',parent:{token:Symbol()}},{isError,value:JSON.stringify(value)})
+  const check=async()=> (await hooks.get('tools/pre-execute')[0]({agent,name:'edit'},async()=>({kind:'allow'}))).kind
+  const naming={success:false,needs_name:true,saved:false}
+  settle(naming);assert.equal(await check(),'allow')
+  settle({success:false,displayOnly:true,displayFailed:true,saved:true});assert.equal(await check(),'allow')
+  settle(naming,true);assert.equal(await check(),'deny')
+})
+
 test('编辑器失败只在当轮阻止代码类兜底工具，另一会话和下一轮恢复', async () => {
   const {hooks} = load()
   const session = {id: 'a'}

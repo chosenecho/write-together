@@ -1,4 +1,5 @@
 import {dictionary,statusKeys} from './ui.mjs'
+import {decorateSubmissions} from './submission.mjs'
 import {connect,replica} from './replica.mjs'
 import {createEditor,mapSelection,untitled,copySuffix} from './editor.mjs'
 import * as WritingMarkdown from './markdown/editor.mjs'
@@ -540,7 +541,7 @@ export function createClient(require, makeEditor=createEditor, window=globalThis
         page&&s.fresh&&untitled(s.path)&&!s.pendingPath&&h('button',{type:'button',disabled:s.busy||s.composing,onClick:page.save,style:{color:'var(--dsw-alias-accent-primary,inherit)',textDecoration:'underline'}},t('nameSave')),
         s.path&&h('span',null,countText(s.text))))
   }
-  return {inject:['slots','sidebarRightTabs','sidebarRight','remote','locale'],apply(ctx) {
+  return {inject:['slots','sidebarRightTabs','sidebarRight','remote','locale','sessions'],apply(ctx) {
     if(ctx.locale?.register){
       locale=ctx.locale
       ctx.effect(()=>locale.register('writingTogether',dictionary))
@@ -944,32 +945,27 @@ export function createClient(require, makeEditor=createEditor, window=globalThis
     })
     const focusBySession=new Map(),pendingFocus=new Map(),returnTo=new Map()
     function focus(sid,id){focusBySession.set(sid,id)}
-    // The input slot supplies send events only. Never mount a control in the composer.
-    function SubmissionObserver({sessionId:sid,useSession,useInput}){
-      useLanguage()
-      useSyncExternalStore(subscribe,()=>tick)
-      const pending=useSession(s=>s.pendingSubmissions)
-      const phase=useInput(s=>s.phase)
-      const sent=useRef(new Set()),capture=useRef(null)
-      function snapshot(){
+    // Only this window's request IDs reach the Host. Never infer a target later.
+    function snapshotTarget(sid){
+      try{
         const ids=new Set(tabs(sid).map(t=>binding(sid,t)).filter(Boolean))
         const active=focusBySession.get(sid)
         const id=active===undefined&&ids.size===1?[...ids][0]:active
         const targetId=ids.has(id)?id:null
         const target=targetId&&editor(sid,targetId==='legacy'?undefined:targetId)
         return {targetId,windowId,pristine:!!target?.snapshot().pristine,sentRevision:target?.revision()}
-      }
+      }catch{return {targetId:null,windowId}}
+    }
+    function SubmissionObserver({sessionId:sid}){
+      useLanguage()
+      useSyncExternalStore(subscribe,()=>tick)
+      const face=ctx.sessions.binding(sid)?.session
       useLayoutEffect(()=>{
-        if(phase==='sending'&&capture.current?.sid!==sid)capture.current={sid,data:snapshot()}
-        for(const echo of pending??[]){
-          if(sent.current.has(echo.requestId))continue
-          sent.current.add(echo.requestId)
-          const data=capture.current?.sid===sid?capture.current.data:snapshot()
-          capture.current=null
-          void editor(sid).rpc('submitted',{...data,rpcId:echo.requestId}).catch(()=>{})
-        }
-        if(phase==='plain')capture.current=null
-      },[pending,phase,sid])
+        return decorateSubmissions(face,()=>snapshotTarget(sid),(rpcId,data)=>{
+          if(ctx.sessions.binding(sid)?.session===face)
+            void editor(sid).rpc('submitted',{...data,rpcId}).catch(()=>{})
+        })
+      },[sid,face])
       const id=returnTo.get(sid)
       return id&&find(sid,id)&&!side.isFullscreen()?h(Button,{onClick:()=>{
         returnTo.delete(sid);pendingFocus.set(sid,id);activate(sid,id);side.enterFullscreen();changed()

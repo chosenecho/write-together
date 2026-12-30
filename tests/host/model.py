@@ -59,8 +59,31 @@ def has_quote(user, quote):
     return user.startswith(quoted + '\n> （写作引用，原文位置 ') or user.startswith(quoted + '\n> [写作引用 ') or user.startswith(quoted + '\n\n') or user.startswith(quote + '\n\n')
 
 
+def program_call(name, args):
+    # Transport the tool value losslessly, even if DSH appends a sandbox notice.
+    invoke = 'tools[' + json.dumps(name) + '](' + json.dumps(args, ensure_ascii=False) + ')'
+    code = ('try { inspect(JSON.stringify({ok:true,value:await ' + invoke + '})) } '
+            'catch(e) { inspect(JSON.stringify({ok:false,value:String(e)})) }')
+    return {'description': 'Check writing operation ' + name, 'code': code}
+
+
+def unpack_program(call):
+    call['program_result'] = call['result']
+    try:
+        data, _ = json.JSONDecoder().raw_decode(call['result'].lstrip())
+        if not isinstance(data, dict) or type(data.get('ok')) is not bool or 'value' not in data:
+            raise ValueError('missing inner outcome')
+    except ValueError:
+        call['is_error'] = True
+        return
+    call['is_error'] |= not data['ok']
+    value = data['value']
+    call['result'] = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, separators=(',', ':'))
+
+
 class ModelServer:
-    def __init__(self):
+    def __init__(self, preset=None):
+        self.preset = preset
         self.lock = threading.Lock()
         self.turn = 0
         self.pending = []
@@ -117,7 +140,9 @@ class ModelServer:
                 call = by_id[m['tool_call_id']]
                 call['is_error'] = bool(m.get('is_error') or m.get('isError') or m.get('status') == 'error'
                                         or (isinstance(m.get('content'), list) and any(
-                                            isinstance(p, dict) and p.get('type') == 'error' for p in m['content'])))
+                                             isinstance(p, dict) and p.get('type') == 'error' for p in m['content'])))
+                if 'program' in call:
+                    unpack_program(call)
 
     def _handle(self, h):
         if urlsplit(h.path).path != '/v1/chat/completions':
@@ -151,16 +176,24 @@ class ModelServer:
                 self.read_ready.set()
                 if not self.resume.wait(30):
                     self.errors.append('timed out waiting for manual edits')
-        if step and step['tool'] not in offered:
+        ptc = 'run_code' in offered
+        if step and self.preset and ptc != (self.preset == 'ptc'):
+            self.errors.append(f'expected {self.preset}, observed {sorted(offered)}')
+            step = None
+        if step and not ptc and step['tool'] not in offered:
             self.errors.append(f'scripted tool {step["tool"]} not offered by host')
             step = None
         if step:
             call = {'turn': turn, 'id': 'call_' + uuid.uuid4().hex[:12], 'name': step['tool'],
                     'args': step['args'], 'result': None}
+            name, args = call['name'], call['args']
+            if ptc and name != 'run_code':
+                name, args = 'run_code', program_call(name, args)
+                call['program'] = args
             self.calls.append(call)
             delta = {'role': 'assistant', 'content': None, 'tool_calls': [{
                 'index': 0, 'id': call['id'], 'type': 'function',
-                'function': {'name': call['name'], 'arguments': json.dumps(call['args'], ensure_ascii=False)}}]}
+                'function': {'name': name, 'arguments': json.dumps(args, ensure_ascii=False)}}]}
             finish = 'tool_calls'
         else:
             content = getattr(self, 'reply', FINAL_TEXT) if offered else FINAL_TEXT

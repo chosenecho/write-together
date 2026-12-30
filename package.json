@@ -47,6 +47,7 @@
     "LICENSE",
     "THIRD-PARTY-NOTICES.md",
     "wire.mjs",
+    "submission.mjs",
     "service.mjs",
     "replica.mjs",
     "tools.mjs"
@@ -74,22 +75,23 @@
     "check": "node tests/check-plugin.mjs",
     "test": "npm --prefix markdown ci --ignore-scripts && node --test *.test.mjs",
     "build:editor": "npm --prefix markdown ci --ignore-scripts && npm --prefix markdown run build",
-    "test:host": "python -B tests/host/run.py"
+    "test:host": "python -B tests/host/run.py",
+    "test:host:failure": "python -B tests/host/failure.py"
   },
   "peerDependencies": {
-    "@deepseek-ai/dsh-home-paths": ">=0.4.0-rc.1 <=0.4.0-rc.2",
-    "@deepseek-ai/dsh-tools": ">=0.4.0-rc.1 <=0.4.0-rc.2",
-    "@deepseek-ai/dsh-typert-protocol": ">=0.4.0-rc.1 <=0.4.0-rc.2",
-    "@deepseek-ai/dsh-storage-domain": ">=0.4.0-rc.1 <=0.4.0-rc.2",
-    "@deepseek-ai/cordis": "4.3.0",
+    "@deepseek-ai/dsh-home-paths": "0.4.1-alpha.1",
+    "@deepseek-ai/dsh-tools": "0.4.1-alpha.1",
+    "@deepseek-ai/dsh-typert-protocol": "0.4.1-alpha.1",
+    "@deepseek-ai/dsh-storage-domain": "0.4.1-alpha.1",
+    "@deepseek-ai/cordis": "4.3.1-alpha.1",
     "zod": "^4.6.6"
   },
   "license": "SEE LICENSE IN LICENSE",
   "engines": {
     "node": ">=24",
-    "dsh": ">=0.4.0-rc.1 <=0.4.0-rc.2"
+    "dsh": "0.4.1-alpha.1"
   },
   "devDependencies": {
-    "@deepseek-ai/dsh-tools": "0.4.0-rc.1"
+    "@deepseek-ai/dsh-tools": "0.4.1-alpha.1"
   }
 }
