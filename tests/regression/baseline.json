@@ -272,8 +272,10 @@
       "首页点击文稿时订阅先到不能误报关闭，外部文件与冲突草稿同时保留"
     ],
     "submission.test.mjs": [
+      "交错卸载十轮后恢复自有描述符或继承方法",
       "卸载不覆盖外层方法，观察器异常不影响原生发送和接收",
-      "同一会话两窗口同文逆序接收，各自只上报发送时的稿件"
+      "同一会话两窗口同文逆序接收，各自只上报发送时的稿件",
+      "外层延迟退出后由原生调用或重挂清理，旧微任务不影响新的观察器"
     ],
     "tests/test_regressions.py": [
       "Controls.test_benign",
@@ -329,7 +331,7 @@
     "regression.test.mjs": "4670cfe00bf3016262a6b11857948f3361f8fa97ed0fc1563312cc7de768b343",
     "release.test.mjs": "1c388b866335a4d36abea24db1410fcce1da27777067462f5fc39326edc33e4b",
     "replica.test.mjs": "ea9939d0aa7a8938d38763cd1c923faef4c08cf98a12b256bfa270b0d91327ef",
-    "submission.test.mjs": "7b6b3c96e7faae46d53040aeff4bdb40778ba77da40ba1eb549320e658fbbfed",
+    "submission.test.mjs": "2ba95900f455e5a6522d2af64beeaf31baae38210892f074fadfe83299eb1845",
     "tests/check-plugin.mjs": "981397004b46e0e0f03f1f3813da6a857626a6fbf5fbf8663039ec62d5d40a24",
     "tests/helpers/client-harness.mjs": "d52da680d9fab8dac6bd5f146b9d49187bdcb9a303fcad18bc75e5bab50be5cb",
     "tests/helpers/dsh-tools-stub.mjs": "bbf8cfefa64ee0de56c95f5637075c4f54a738c787517503a81fbf735301e3de",

@@ -129,7 +129,7 @@ python -B tests/host/stress.py
 ### Alpha 0.4.1-alpha.1 工程候选
 
 - `files.test.mjs`、`policy.test.mjs` 及共享工作区/面板夹具核对 `writeText` 第三参 `{createMode: 0o644, expected}`、后续信号和实时沙箱参数仍原样传递。新建为 `createIfAbsent`，保存为 `replaceIfVersion`；同名、版本冲突和只读拒绝时不改写。只补 `createMode` 会丢掉 `expected` 保护；夹具显式拒绝旧式第三参并检查保留字段。
-- WP18 用公开会话接口模拟输入框发起 `beginSubmission` 和确认接收。每次确认都应使用本次句柄的请求 ID 和调用时冻结的目标。覆盖重复确认、废弃重试、切页、独立选稿页和同会话实例换代。真实窗口、排队和重连另行记录。
+- WP18 用公开会话接口模拟输入框发起 `beginSubmission` 和确认接收。每次确认都应使用本次句柄的请求 ID 和调用时冻结的目标，覆盖重复确认、废弃重试、切页、独立选稿页和同会话实例换代。`submission.test.mjs` 模拟外层包装，按两种顺序各卸载十轮，检查继承方法和自有描述符恢复。外层延迟退出后，由下一次调用或重挂清理已停用的顶层，保留外层和新观察器。`product-regression` 用客户端实际挂载和卸载检查恢复，真实窗口、排队及重连时序另行验证。
 - `npm run test:host` 默认使用 PTC。通过 `npm run test:host -- --preset standard` 对照传统模式。脚本模型先检查实际入口，PTC 把每项调用交给原生 `run_code`，保留外层结果并核对内部返回和文件。
 
 #### W10 隔离宿主失败专项
