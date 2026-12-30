@@ -25,6 +25,23 @@ export function apply(ctx,service) {
     return bridge(exec,next)
   })
   const calls = new WeakMap()
+  function editorResult(session,text,isError){
+    if(!isError){
+      try{
+        const result=JSON.parse(text)
+        if(result.needs_name===true && result.success===false && result.saved===false)return
+        if(result.displayFailed && result.saved && result.path && !failed.has(session))reopen.set(session,result.path)
+        if(result.success===true || (result.displayOnly===true && result.displayFailed===true && result.saved===true))return
+      }catch{} // Unrecognized editor output cannot confirm a write.
+    }
+    failed.add(session)
+  }
+  // Nested PTC calls settle before the program resumes. Only the outer
+  // run_code appears as a direct tool/call in the session's message stream.
+  ctx.on('tools/result',(exec,result)=>{
+    const session=exec.agent?.session
+    if(session && exec.parent && exec.name==='writing_editor')editorResult(session,result.value,result.isError)
+  })
   ctx.on('session/event',(session,event)=>{
     if(event.type==='user/message')service.message(session.id,event.data)
     if(event.type==='turn/start'||event.type==='turn/end') {
@@ -39,16 +56,7 @@ export function apply(ctx,service) {
     } else if(event.type==='tool/result') {
       const msg=event.data.message
       if(!calls.get(session)?.delete(msg.toolCallId))return
-      let ok=false
-      try {
-        const result=JSON.parse(msg.content[0].text)
-        // A missed reveal changes no file. Keep native version checks active
-        // without treating it as an uncertain write for the rest of the turn.
-        if(result.needs_name===true && result.success===false && result.saved===false)return
-        ok=!msg.isError && (result.success===true || (result.displayOnly===true && result.displayFailed===true && result.saved===true))
-        if(!msg.isError && result.displayFailed && result.saved && result.path && !failed.has(session))reopen.set(session,result.path)
-      } catch {}
-      if(!ok)failed.add(session)
+      editorResult(session,msg.content?.[0]?.text,msg.isError)
     }
   })
   ctx.on('tools/pre-execute',async(exec,next)=>{

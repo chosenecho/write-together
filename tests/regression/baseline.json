@@ -136,6 +136,8 @@
       "正文上限按 UTF-8 字节计算：正好 1 MiB 可创建，超过 1 字节即拒绝"
     ],
     "index.test.mjs": [
+      "PTC 保留补名和仅展示失败的例外，宿主错误不得伪装成补名",
+      "PTC 内部编辑器失败阻止同程序建稿、原生代写和本轮下一次程序，下一轮恢复",
       "W1 同名双引用按目录区分参考与修改，交换前台稿和引用顺序不改变原生写权限",
       "W1 多文件补丁同时包含目标稿和参考稿时整体拒绝派发，两份文件都不改变",
       "apply 常驻注册唯一的 writing_editor、写作提示与视图上下文",
@@ -269,6 +271,10 @@
       "空闲释放 200 个会话，保留订阅、组词、在途操作和未保存稿，重载核对磁盘",
       "首页点击文稿时订阅先到不能误报关闭，外部文件与冲突草稿同时保留"
     ],
+    "submission.test.mjs": [
+      "卸载不覆盖外层方法，观察器异常不影响原生发送和接收",
+      "同一会话两窗口同文逆序接收，各自只上报发送时的稿件"
+    ],
     "tests/test_regressions.py": [
       "Controls.test_benign",
       "Controls.test_busy_file_is_retried_not_accepted",
@@ -280,6 +286,7 @@
       "Controls.test_manifest",
       "Controls.test_multiline_quote_preserves_all_lines",
       "Controls.test_pause",
+      "Controls.test_ptc_requires_inner_result",
       "Controls.test_rewrite",
       "Controls.test_save_detection",
       "Controls.test_schema",
@@ -314,24 +321,25 @@
     "client.test.mjs": "0f8b20d9181314ace87d2d6372e8db6c5007dde085e9fc5e939ac33b1c8ccd99",
     "documents.test.mjs": "d23b285bbc493c05b2efb80b7a3f5f3be8651ca9caf6b2910a6a830dee736aa1",
     "files.test.mjs": "65e3eb2ce123dcef758d29eea8ac62f3a05817defb1f3a7192c319151a2d482d",
-    "index.test.mjs": "f9cd5aa5b4fd7b8507d7e3e62207203192911dbe8771aed1420ebb642273ecd7",
+    "index.test.mjs": "dfa35dcddb8caaf1356ec11c3e3a57a799d846cf732cbcbe73086ea9a3e451ce",
     "markdown.test.mjs": "b0758218aaf2fa452a3d7a4f7ee83b7198c589ea321025b595490cd227870270",
     "native.test.mjs": "e0e11a031e288001a33b77374fec86d8793072b303a1df2e16faeb572133f7ac",
-    "policy.test.mjs": "d5d93ca4d964a8fffc2cd31f3263d92cb01f3528087e1a88bded19efe42b6197",
-    "product-regression.test.mjs": "55fc1254ac6a884755f084480daff34b583882387e8c880596a449085605de20",
+    "policy.test.mjs": "ab4b4f018349051ae786bccff87d728bf33d80e3270fe054f901bdb2059e17a6",
+    "product-regression.test.mjs": "4f0e399749497b2e4f78093094fd39332d4b1cf6c3de61215cbf40badcc3956e",
     "regression.test.mjs": "4670cfe00bf3016262a6b11857948f3361f8fa97ed0fc1563312cc7de768b343",
-    "release.test.mjs": "ab0b61efbe642a8d65691e1c32fce2beca05d021809b436703e9e2e5e2bac982",
+    "release.test.mjs": "1c388b866335a4d36abea24db1410fcce1da27777067462f5fc39326edc33e4b",
     "replica.test.mjs": "ea9939d0aa7a8938d38763cd1c923faef4c08cf98a12b256bfa270b0d91327ef",
+    "submission.test.mjs": "7b6b3c96e7faae46d53040aeff4bdb40778ba77da40ba1eb549320e658fbbfed",
     "tests/check-plugin.mjs": "981397004b46e0e0f03f1f3813da6a857626a6fbf5fbf8663039ec62d5d40a24",
     "tests/helpers/client-harness.mjs": "d52da680d9fab8dac6bd5f146b9d49187bdcb9a303fcad18bc75e5bab50be5cb",
     "tests/helpers/dsh-tools-stub.mjs": "bbf8cfefa64ee0de56c95f5637075c4f54a738c787517503a81fbf735301e3de",
-    "tests/helpers/workspace.mjs": "f61174d0bf8879bd23a9083ce8358e1aebbab2f923332e84caba13013553667f",
+    "tests/helpers/workspace.mjs": "451413ab6b2f04d6fe6e259b12e413d8ae0f31a7d1b607f71e0b2ed682e60400",
     "tests/history-memory.mjs": "69d98ac37a6c6980b0909fb0032fa12a0e120c6cacaab52a938a7ba069313023",
-    "tests/product/panel.mjs": "2ea43415eb426f3cf8c733bdf803f8b4c787c49a8686cf507740ec241eec9f25",
+    "tests/product/panel.mjs": "c43954d09e23f58cbc143e97698444ed0f139b5887978958923843e81b93d822",
     "tests/regression/checks.py": "df452e49c1e2eb7a8e8020704313e74789822aab73fabe7bb636b4f68f0fc0f3",
-    "tests/regression/client.mjs": "09435f655c9a15e4a1767518b230aaf54744b0ea81adaf36423f991c611304ac",
+    "tests/regression/client.mjs": "284eae6a656c83f54042e5cdef0d0dcb8ddf0b9752842ba62f2adad161ac3400",
     "tests/regression/server.mjs": "df2f4db2e342b302f25f01cef4c11260ef0afb044688d11ce4dd5c888ca62b71",
-    "tests/test_regressions.py": "663cab6910dec76524cda829938dbb0c91e8644ac2ded1b7bee22e67784426c5",
+    "tests/test_regressions.py": "a6d510a2050a1cc7f8f91c74da519ee6db364c19d36b5f7dfb1bb4555da4b6ba",
     "ui-contract.test.mjs": "a87e0252275a2082d377c9926475c01d845d52551c5d0aa5c307a914d482471a"
   }
 }

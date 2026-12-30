@@ -52,8 +52,12 @@ export function fixture() {
       const bytes = file.bytes ?? Buffer.from(file.text)
       return bytes.subarray(0, limit)
     },
-    writeText(path, text, intent, _signal, policy) {
-      stats.writes.push({path, text, intent, policy})
+    writeText(path, text, options, _signal, policy) {
+      if(!options || !Object.hasOwn(options,'createMode')) throw Object.assign(Error('FS_INVALID_ARGUMENT'),{code:'FS_INVALID_ARGUMENT'})
+      assert.equal(options.createMode,0o644)
+      assert.deepEqual(Object.keys(options).sort(),['createMode','expected'])
+      const intent=options.expected
+      stats.writes.push({path, text, intent, options, policy})
       if (intent.kind === 'createIfAbsent') assert.equal(files.has(path), false, 'create must not overwrite')
       else {
         assert.equal(intent.kind, 'replaceIfVersion')

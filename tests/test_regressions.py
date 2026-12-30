@@ -18,6 +18,23 @@ def call(result, **extra):
 
 
 class Controls(unittest.TestCase):
+    def test_ptc_requires_inner_result(self):
+        import json
+        for raw in ['ok', '{}', '{"ok":false,"value":"denied"}', '{"ok":true,"value":{"success":false}}']:
+            inner = call(raw, is_error=False)
+            model.unpack_program(inner)
+            self.assertTrue(model.failed(inner), raw)
+        value = '两行\n第二行 "test"'
+        raw = json.dumps({'ok': True, 'value': value}) + '\n\nHost note'
+        inner = call(raw, is_error=False)
+        model.unpack_program(inner)
+        self.assertEqual(inner['program_result'], raw)
+        self.assertEqual(inner['result'], value)
+        self.assertFalse(model.failed(inner))
+        outer_error = call(raw, is_error=True)
+        model.unpack_program(outer_error)
+        self.assertTrue(model.failed(outer_error))
+
     def test_busy_file_is_retried_not_accepted(self):
         from unittest.mock import Mock
         p = Mock()

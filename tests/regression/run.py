@@ -104,8 +104,9 @@ def run(temp, report, args):
     if any(report["steps"].values()):
         raise RuntimeError("Failed test process, see report")
 
-    packed = json.loads(step("L2 npm pack", NPM, "pack", "--ignore-scripts", "--json",
-                             "--pack-destination", temp, capture=True))[0]
+    result = json.loads(step("L2 npm pack", NPM, "pack", "--ignore-scripts", "--json",
+                             "--pack-destination", temp, capture=True))
+    packed = result[0] if isinstance(result, list) else result[PACKAGE]
     if (packed["name"], packed["version"]) != (PACKAGE, pkg["version"]):
         raise ValueError("npm pack identity differs from the candidate")
     report["packageIntegrity"] = packed["integrity"]
