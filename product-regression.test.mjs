@@ -688,70 +688,121 @@ test('WP18 发送阶段冻结窗口活动稿，切页与重复回执不改目标
   }
   focus(left)
   const sent=()=>host.calls.filter(c=>c.action==='submitted')
-  const session={pendingSubmissions:[],phase:'plain'}
-  const observer={sessionId:'s',useSession:select=>select(session),useInput:select=>select(session)}
+  // Only the local public SessionFace supplies an unambiguous request ID.
+  let serial=0
+  const inputs=new Map()
+  const face={
+    sessionId:'s',
+    beginSubmission(input){
+      const requestId='local-'+(++serial)
+      const handle=Object.freeze({requestId,abandon(){inputs.delete(handle)}})
+      inputs.set(handle,input)
+      return handle
+    },
+  }
+  const nativeBegin=face.beginSubmission
+  host.session=face
+  const observer={sessionId:'s'}
   const observe=()=>host.mountSlot('conversation.input.left',observer)
   assert.deepEqual(observe(),[])
   await drain()
   assert.equal(sent().length,0)
   const revision=(await ws.rpc('snapshot',{documentId:a.documentId})).revision
 
-  session.phase='sending'
-  observe()
-  await drain()
+  const first=face.beginSubmission({mode:'queue',text:'润色当前稿',attachments:[],onAccept:()=>{}})
   // Receipt arrives after the user has switched tabs and typed in another document.
   focus(right)
   right.type('乙输入')
-  session.pendingSubmissions=[{requestId:'first'}]
-  observe()
+  await drain()
+  inputs.get(first).onAccept()
   await drain(); await drain()
   assert.equal(sent().length,1)
-  assert.equal(sent()[0].rpcId,'first')
+  assert.equal(sent()[0].rpcId,first.requestId)
   assert.equal(sent()[0].targetId,a.documentId,'送达回执仍使用发送阶段冻结的窗口活动稿')
   assert.equal(sent()[0].sentRevision,revision)
   assert.equal(sent()[0].pristine,false)
   assert.ok(sent()[0].windowId)
   const before=sent().length
+  assert.equal(Object.isFrozen(first),true,'原生 handle 保留')
+  assert.equal(Reflect.ownKeys(first).join(','),'requestId,abandon','原生 handle 不加观察字段')
+  inputs.get(first).onAccept()
+  inputs.get(first).onAccept()
   observe(); observe()
   await drain()
-  assert.equal(sent().length,before,'同一回执重复渲染不得重发')
+  assert.equal(sent().length,before,'同一回执不得重发')
 
   ws.service.turn('s',true)
-  ws.service.message('s',{source:{rpcId:'first'},content:[{text:'润色当前稿'}]})
+  ws.service.message('s',{source:{rpcId:first.requestId},content:[{text:'润色当前稿'}]})
   const firstState=await ws.service.route('s',{action:'state'},{tool:true})
   assert.equal(firstState.active_document_id,a.documentId)
   await ws.service.guard('s',['/work/'+leftPath])
   await assert.rejects(ws.service.guard('s',['/work/'+rightPath]),/明确目标/)
   ws.service.turn('s',false)
 
-  // The next message captures the now-active document, not the earlier target.
-  session.phase='plain'; observe(); await drain()
-  session.phase='sending'; observe(); await drain()
-  session.pendingSubmissions=[...session.pendingSubmissions,{requestId:'second'}]
-  observe()
+  // The next native submission captures the now-active document.
+  const second=face.beginSubmission({mode:'queue',text:'润色当前稿',attachments:[],onAccept:()=>{}})
+  inputs.get(second).onAccept()
   await drain(); await drain()
-  assert.deepEqual(sent().map(c=>[c.rpcId,c.targetId]),[['first',a.documentId],['second',b.documentId]])
+  assert.deepEqual(sent().map(c=>[c.rpcId,c.targetId]),[[first.requestId,a.documentId],[second.requestId,b.documentId]])
   ws.service.turn('s',true)
-  ws.service.message('s',{source:{rpcId:'second'},content:[{text:'润色当前稿'}]})
+  ws.service.message('s',{source:{rpcId:second.requestId},content:[{text:'润色当前稿'}]})
   const secondState=await ws.service.route('s',{action:'state'},{tool:true})
   assert.equal(secondState.active_document_id,b.documentId)
   await ws.service.guard('s',['/work/'+rightPath])
   await assert.rejects(ws.service.guard('s',['/work/'+leftPath]),/明确目标/)
   ws.service.turn('s',false)
 
+  // A discarded submission and a retry get distinct IDs. Only the retry is accepted.
+  const failed=face.beginSubmission({mode:'queue',text:'润色当前稿',attachments:[]})
+  failed.abandon?.()
+  const retried=face.beginSubmission({mode:'queue',text:'润色当前稿',attachments:[],onAccept:()=>{}})
+  assert.notEqual(failed.requestId,retried.requestId)
+  inputs.get(retried).onAccept()
+  await drain(); await drain()
+  assert.equal(sent().length,3)
+  assert.equal(sent().at(-1).rpcId,retried.requestId)
+  assert.equal(sent().at(-1).targetId,b.documentId)
+  ws.service.turn('s',true)
+  ws.service.message('s',{source:{rpcId:retried.requestId},content:[{text:'润色当前稿'}]})
+  assert.equal((await ws.service.route('s',{action:'state'},{tool:true})).active_document_id,b.documentId)
+  ws.service.turn('s',false)
+
+  // The observer can be unmounted while a prompt is in flight. Its property
+  // layer is restored, and a late confirmation is not reported or fabricated
+  // from the tab focused at execution time.
+  const sentBeforeUnmount=sent().length
+  const pending=face.beginSubmission({mode:'queue',text:'润色当前稿',attachments:[],onAccept:()=>{}})
+  focus(right)
+  host.unmountSlot('conversation.input.left')
+  assert.equal(Object.hasOwn(face,'beginSubmission'),true,'原对象自有属性保留')
+  assert.equal(face.beginSubmission,nativeBegin,'还原原生提交方法')
+  inputs.get(pending).onAccept()
+  await drain(); await drain()
+  assert.equal(sent().length,sentBeforeUnmount,'卸载后迟到确认不再登记')
+  // A replacement SessionFace with the same id must release the old layer.
+  const beforeRemount=face.beginSubmission
+  observe(); await drain()
+  assert.notEqual(face.beginSubmission,beforeRemount)
+  host.session={sessionId:'s',beginSubmission:nativeBegin}
+  observe();await drain()
+  assert.equal(face.beginSubmission,nativeBegin)
+  assert.notEqual(host.session.beginSubmission,nativeBegin)
+  host.unmountSlot('conversation.input.left')
+  assert.equal(host.session.beginSubmission,beforeRemount,'卸载恢复自身装饰前的层')
+  host.session=face
+
   // Focusing an independent picker leaves no default modification target.
+  observe(); await drain()
   const picker=await mount(host,'')
   host.activate(picker.tab)
   picker.render().find(n=>n.onFocusCapture).onFocusCapture()
-  session.phase='plain'; observe(); await drain()
-  session.phase='sending'; observe(); await drain()
-  session.pendingSubmissions=[...session.pendingSubmissions,{requestId:'third'}]
-  observe()
+  const third=face.beginSubmission({mode:'steer',text:'润色当前稿',attachments:[],onAccept:()=>{}})
+  inputs.get(third).onAccept()
   await drain(); await drain()
-  assert.equal(sent().at(-1).rpcId,'third')
+  assert.equal(sent().at(-1).rpcId,third.requestId)
   assert.equal(sent().at(-1).targetId,null)
   ws.service.turn('s',true)
-  ws.service.message('s',{source:{rpcId:'third'},content:[{text:'润色当前稿'}]})
+  ws.service.message('s',{source:{rpcId:third.requestId},content:[{text:'润色当前稿'}]})
   const pickerState=await ws.service.route('s',{action:'state'},{tool:true})
   assert.equal(pickerState.active_document_id,null)
   assert.equal(pickerState.status,'请确认目标文稿')

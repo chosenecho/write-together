@@ -130,6 +130,7 @@ export function panel(t,ws){
     }
   }
   const ctx={locale,remote:transport,inject:(deps,fn)=>{assert.deepEqual(deps,['remote:writingTogether']);return fn(ctx)},effect:fn=>fn(),on(){},
+    sessions:{binding:sid=>sid==='s'&&host.session?{session:host.session}:undefined},
     slots:{inject:(_,fn)=>fn(),register:({name},fn)=>slots.set(name,fn)},
     sidebarRightTabs:{register(){}},sidebarRight:{
       registerCloseHandler(kind,handler){closeHandlers.push({kind,handler})},tabsIn:()=>tabs,active:()=>active,isExpanded:()=>true,
@@ -143,7 +144,7 @@ export function panel(t,ws){
   function Menu({anchor,open,items,onSelect}){
     return [anchor,open&&items.map(({id,label})=>react.createElement('button',{role:'menuitem',onClick:()=>onSelect(id)},label))]
   }
-  const host={slots,calls,quotes,clipboard,tabs,closeHandlers,get active(){return active},
+  const host={slots,calls,quotes,clipboard,tabs,closeHandlers,session:undefined,get active(){return active},
     activate(tab){ctx.sidebarRight.focus(tab.id)},
     closeTab(tab){
       const index=tabs.indexOf(tab)
@@ -172,6 +173,10 @@ export function panel(t,ws){
     mountSlot(name,props){
       assert.ok(slots.has(name),name)
       return rendererHost.render('slot:'+name,slots.get(name),props)
+    },
+    unmountSlot(name){
+      assert.ok(slots.has(name),name)
+      return rendererHost.render('slot:'+name,()=>null,{})
     },
     mount(tab){
       const props={sessionId:'s',useTabInfo:()=>({tab}),inputActions:{insertQuote(text,summary){

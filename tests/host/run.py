@@ -131,7 +131,7 @@ class Session:
         result = {'id': sc['id'], 'title': sc['title'], 'covers': sc['covers'], 'host': 'Web',
                   'mocked': True, 'status': 'pass', 'reason': None, 'steps': [], 'pageerrors': []}
         self.out.mkdir()
-        model = ModelServer()
+        model = ModelServer(preset=self.cfg.get('preset', 'ptc'))
         host = Host(self.out / 'host', model.base_url, self.cfg)
         try:
             host.prepare()
@@ -440,7 +440,9 @@ def load_scenario(path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('prefix', nargs='?', default='', help='scenario filename prefix, e.g. w03')
-    prefix = parser.parse_args().prefix.lower()
+    parser.add_argument('--preset', choices=['ptc', 'standard'], default='ptc')
+    args = parser.parse_args()
+    prefix = args.prefix.lower()
     folder = Path(__file__).resolve().parents[1] / 'scenarios'
     paths = discover(folder, prefix)
     hashes = {p: digest(p)[2] for p in paths}
@@ -451,6 +453,7 @@ def main():
     if not paths:
         parser.error('no matching scenarios')
     cfg = config.load()
+    cfg['preset'] = args.preset
     runtime.ensure(cfg)
     run = Path(tempfile.mkdtemp(prefix='writing-web-'))
     print(f'DSH Web (scripted model) evidence: {run}', flush=True)

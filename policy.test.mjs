@@ -34,8 +34,11 @@ test('工作区写入携带实时会话沙箱策略，只读策略拒绝保存�
       processPath: path => path,
       contains: (root, path) => path.startsWith(root + '/'),
       stat: async path => files.get(path),
-      writeText: async (path, text, intent, signal, actual) => {
-        seen.push({path, intent, policy: actual})
+      writeText: async (path, text, options, signal, actual) => {
+        assert.equal(options.createMode,0o644)
+        assert.equal(signal,undefined)
+        assert.deepEqual(Object.keys(options).sort(),['createMode','expected'])
+        seen.push({path, intent:options.expected, options, policy: actual})
         assert.equal(actual, policy)
         if (actual.mode === 'read-only') throw Error('denied')
         return {version: String(seen.length)}
