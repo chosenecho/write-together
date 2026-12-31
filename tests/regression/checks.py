@@ -20,10 +20,15 @@ def verify_package(source, installed):
     pkg = json.loads((installed / "package.json").read_text(encoding="utf8"))
     exports = pkg["exports"]
     patch = pkg["dsh"]["bundle"]["patch"]
-    registrations = [entry["name"] for group in yaml.safe_load((installed / patch).read_bytes())
-                     for entry in group.get("insert", [])]
-    if registrations != ['dsh-writing-together']:
+    registrations = [(entry['name'], entry['id']) for group in yaml.safe_load((installed / patch).read_bytes())
+                     for entry in group.get('insert', [])]
+    if registrations != [('dsh-writing-together', 'ka-writing')]:
         raise ValueError(f"Incorrect host registrations: {registrations}")
+    bundle = (installed / 'bundle.js').read_text(encoding='utf8')
+    if '"ka-writing"' not in bundle or 'settings/document-updated' not in bundle or 'plugins.bundle.config' not in bundle:
+        raise ValueError('Client settings registration missing from the bundle')
+    if 'settings.section' in bundle:
+        raise ValueError('Writing settings must stay on the plugin page')
     for target in [*exports.values(), patch, pkg["icon"], *pkg["files"]]:
         path = installed / target
         if not path.resolve().is_relative_to(installed.resolve()) or not path.exists():
