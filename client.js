@@ -1,4 +1,5 @@
 import {dictionary,statusKeys} from './ui.mjs'
+import {SETTINGS_NS,TIERS,settingsController} from './settings.mjs'
 import {connect,replica} from './replica.mjs'
 import {createEditor,mapSelection,untitled,copySuffix} from './editor.mjs'
 import * as WritingMarkdown from './markdown/editor.mjs'
@@ -44,6 +45,163 @@ export function createClient(require, makeEditor=createEditor, window=globalThis
     return t(key,{name})
   }
   function labelMenu(node){node?.closest('[role="menu"]')?.setAttribute('aria-label',t('menu'))}
+  const tierCopy={
+    light:['polishLight','polishLightDetail'],medium:['polishMedium','polishMediumDetail'],heavy:['polishHeavy','polishHeavyDetail'],
+  }
+  function SettingsPage(){
+    useLanguage()
+    const remote=useRef(null)
+    if(!remote.current)remote.current=settingsController(ctxSettings)
+    const api=remote.current
+    const [page,setPage]=useState({state:'loading',tier:null,writable:false,revision:null})
+    const [notice,setNotice]=useState('')
+    const saving=useRef(false),queued=useRef(''),group=useRef(null),retryTarget=useRef(null),restoreFocus=useRef(false)
+    useEffect(()=>{
+      void read()
+      const release=ctxEvents.$on('settings/document-updated',(ns)=>{
+        if(ns!==SETTINGS_NS||!api.isLive())return
+        return read('updated')
+      })
+      return ()=>{release();api.dispose()}
+    },[])
+    useEffect(()=>{
+      // Only a choice made in this group restores focus; initial load,
+      // external updates and other people's saves never move the caret.
+      if(!restoreFocus.current||['loading','saving','conflict'].includes(page.state))return
+      restoreFocus.current=false
+      const target=group.current?.querySelector?.(`[data-tier="${page.tier}"]`)
+      if(!target||target.disabled)return
+      const active=document.activeElement
+      if(active&&active!==document.body&&!group.current.contains(active))return
+      if(active!==target)target.focus?.({preventScroll:true})
+    },[page.state,page.tier])
+    // One read path for mount, external updates, conflicts and retries.
+    async function read(reason=''){
+      if(saving.current){if(reason)queued.current=reason;return false}
+      const result=await api.refresh()
+      if(result.stale){
+        if(saving.current&&reason)queued.current=reason
+        return false
+      }
+      if(!api.isLive())return false
+      // An echo of the previously confirmed revision may arrive during a
+      // rejected save. Keep its retry target unless the revision moved on.
+      if(reason==='updated'&&result.writable&&result.revision===retryTarget.current?.revision)return true
+      retryTarget.current=null
+      if(result.state==='read-error'){
+        setPage({state:'read-error',tier:null,writable:false,revision:null,reason:result.reason})
+        setNotice(result.reason==='invalid'?'polishReadInvalid':'polishReadUnavailable');return false
+      }
+      setPage(result)
+      setNotice(reason==='conflict'?'polishConflict':reason==='updated'?'polishUpdated':'')
+      return true
+    }
+    async function drain(){
+      if(!queued.current||saving.current||!api.isLive())return
+      const reason=queued.current;queued.current=''
+      await read(reason)
+    }
+    async function choose(next){
+      if(saving.current||!page.writable||!['ready','save-error'].includes(page.state)||!TIERS.includes(next))return
+      saving.current=true
+      restoreFocus.current=true
+      setNotice('')
+      const previous=page
+      retryTarget.current={tier:next,revision:page.revision}
+      setPage(old=>({...old,state:'saving',tier:next}))
+      const result=await api.save(next,previous.revision)
+      saving.current=false
+      if(!api.isLive())return
+      if(result.stale){
+        // Another read or write changed the controller's confirmed view.
+        // Do not stay in the optimistic saving state: restore and reconcile.
+        retryTarget.current=null;queued.current=''
+        setPage(previous)
+        await read()
+        return
+      }
+      if(result.state==='save-error'){
+        setPage({state:result.conflict?'conflict':'save-error',tier:result.tier,writable:result.writable,revision:result.revision})
+        if(result.conflict){
+          retryTarget.current=null;queued.current=''
+          await read('conflict')
+        }
+        else {
+          setNotice('polishSaveError')
+          await drain()
+        }
+      }else{
+        retryTarget.current=null;setPage(result);setNotice('')
+        await drain()
+      }
+    }
+    function reload(){
+      const prior=page
+      setNotice('')
+      setPage(old=>({...old,state:'loading'}))
+      void read(page.state==='conflict'?'conflict':'').then(ok=>{
+        if(!ok&&api.isLive())
+          setPage(current=>current.state==='loading'?prior:current)
+      })
+    }
+    const known=!!page.tier
+    const busy=page.state==='loading'||page.state==='saving'||page.state==='conflict'
+    const locked=busy||!page.writable
+    function groupKeys(event,index){
+      if(locked||event.altKey||event.ctrlKey||event.metaKey)return
+      const step=({ArrowRight:1,ArrowDown:1,ArrowLeft:-1,ArrowUp:-1})[event.key]
+      if(!step)return
+      if(event.nativeEvent?.isComposing)return
+      event.preventDefault()
+      const next=TIERS[(index+step+TIERS.length)%TIERS.length]
+      void choose(next)
+    }
+    return h('section',{className:'ka-writing-settings','aria-labelledby':'ka-writing-settings-title','data-polish-state':page.state,style:{maxWidth:960,boxSizing:'border-box',minWidth:0,padding:'8px 0 24px'}},
+      h('style',null,`
+        .ka-writing-settings{overflow-wrap:anywhere;color:var(--dsw-alias-label-primary);background:var(--dsw-alias-bg-base,transparent)}
+        .ka-writing-settings fieldset{min-width:0;margin:0;padding:0;border:0}
+        .ka-writing-settings legend{box-sizing:border-box;width:100%;padding:0;font-size:15px;font-weight:600;line-height:22px}
+        .ka-writing-settings .ka-polish-hint{margin:6px 0 14px;color:var(--dsw-alias-label-secondary);font-size:13px;line-height:20px}
+        .ka-writing-settings .ka-polish-options{display:flex;flex-direction:column;gap:6px;min-width:0}
+        .ka-writing-settings .ka-polish-option{display:flex;justify-content:flex-start!important;align-items:baseline;gap:10px;box-sizing:border-box;width:100%;min-width:0;min-height:40px;padding:9px 12px!important;border:1px solid var(--dsw-alias-border-l1);border-radius:10px;background:var(--dsw-alias-bg-layer-1,transparent);color:var(--dsw-alias-label-primary);font:inherit;font-size:13px;line-height:20px;text-align:left!important;cursor:pointer;flex-wrap:wrap}
+        .ka-writing-settings .ka-polish-option[data-checked=true]{border-color:var(--dsw-alias-accent-primary)!important;background:var(--dsw-alias-interactive-bg-hover)!important}
+        .ka-writing-settings .ka-polish-option:focus-visible{outline:2px solid var(--dsw-alias-accent-primary);outline-offset:2px}
+        @media (hover:hover){.ka-writing-settings .ka-polish-option:not(:disabled):hover{background:var(--dsw-alias-interactive-bg-hover)!important}}
+        .ka-writing-settings .ka-polish-option:disabled{cursor:default;opacity:.62}
+        .ka-writing-settings .ka-polish-name{font-weight:600}
+        .ka-writing-settings .ka-polish-detail{color:var(--dsw-alias-label-secondary);font-weight:400}
+        .ka-writing-settings [role=status],.ka-writing-settings [role=alert]{margin:10px 0 8px;font-size:13px;line-height:20px}
+        .ka-writing-settings [role=alert]{color:var(--dsw-alias-state-error-primary)}
+        .ka-writing-settings [role=status]:empty,.ka-writing-settings [role=alert]:empty{display:none}
+        .ka-writing-settings .ka-polish-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+        @media (max-width:767px){.ka-writing-settings{padding:8px 0 20px}.ka-writing-settings .ka-polish-option{padding:9px 10px!important}}
+      `),
+      h('fieldset',{'aria-describedby':'ka-writing-polish-hint','aria-busy':busy},
+        h('legend',{id:'ka-writing-settings-title'},t('polishTier')),
+        h('p',{className:'ka-polish-hint',id:'ka-writing-polish-hint'},t('polishHint')),
+        h('div',{ref:group,className:'ka-polish-options',role:'radiogroup','aria-label':t('polishTier'),'aria-disabled':locked?'true':undefined},
+          TIERS.map((id,index)=>{
+            const checked=known&&page.tier===id
+            const disabled=locked||!known
+            const name=t(tierCopy[id][0]),detail=t(tierCopy[id][1])
+            return h(Button,{key:id,type:'button',role:'radio','aria-checked':checked,'aria-label':name+' — '+detail,
+              'data-tier':id,'data-checked':checked,title:detail,className:'ka-polish-option',disabled,tabIndex:checked?0:-1,
+              onClick:()=>void choose(id),onKeyDown:event=>groupKeys(event,index)},
+              h('span',{'aria-hidden':true,style:{fontSize:14}},checked?'◉':'○'),
+              h('span',{className:'ka-polish-name'},name),
+              h('span',{className:'ka-polish-detail'},detail)
+            )
+          })),
+        h('div',{'data-polish-notice':true,role:page.state==='read-error'||page.state==='save-error'?'alert':'status'},notice?t(notice):''),
+        h('div',{className:'ka-polish-actions'},
+          h('p',{role:'status','aria-live':'polite'},page.state==='loading'?t('polishLoading'):page.state==='saving'?t('polishSaving'):page.state==='ready'&&!page.writable?t('polishReadOnly'):page.state==='conflict'?t('polishRefreshing'):page.state==='save-error'&&!page.writable?t('polishReadOnly'):''),
+          ['read-error','save-error','conflict'].includes(page.state)&&
+            h(Button,{type:'button',onClick:()=>{
+              if(page.state==='save-error'&&page.writable&&retryTarget.current){void choose(retryTarget.current.tier);return}
+              reload()
+            }},t('polishRetry')))))
+  }
+  let ctxSettings,ctxEvents
   let ready,windowId
   const editors=new Map()
   const bookKey=(sid,id)=>id?JSON.stringify([sid,id]):sid
@@ -540,14 +698,20 @@ export function createClient(require, makeEditor=createEditor, window=globalThis
         page&&s.fresh&&untitled(s.path)&&!s.pendingPath&&h('button',{type:'button',disabled:s.busy||s.composing,onClick:page.save,style:{color:'var(--dsw-alias-accent-primary,inherit)',textDecoration:'underline'}},t('nameSave')),
         s.path&&h('span',null,countText(s.text))))
   }
-  return {inject:['slots','sidebarRightTabs','sidebarRight','remote','locale'],apply(ctx) {
+  return {inject:['slots','sidebarRightTabs','sidebarRight','remote','locale','remote:settings'],apply(ctx) {
     if(ctx.locale?.register){
       locale=ctx.locale
       ctx.effect(()=>locale.register('writingTogether',dictionary))
       translate=locale.bind('writingTogether')
     }
     if(remote){windowId=crypto.randomUUID();ready=connect(ctx,remote)}
+    ctx.effect(()=>ctx.slots.inject('plugins.bundle.config',()=>ctx.slots.register({
+      name:'plugins.bundle.config',key:'dsh-writing-together',locale:'writingTogether',
+    },SettingsPage)))
     const key='dsh-writing',kind='writing'
+    // The settings page uses the outer settings service even without the writer RPC.
+    ctxSettings=ctx.remote?.settings
+    ctxEvents=ctx.remote
     const side=ctx.sidebarRight
     const show=sid=>side.openTabIn(sid,kind)
 

@@ -29,7 +29,7 @@ function load(overrides = {}) {
     ...overrides,
   }
   const service=new Manuscripts(ctx,overrides.table??new Map())
-  plugin.apply(ctx,service)
+  plugin.apply(ctx,service,{polishTier:{get:()=> 'light'}})
   return {service,ctx, tools, routes, sections, contexts, hooks, cleanups}
 }
 
@@ -53,7 +53,7 @@ test('apply 常驻注册唯一的 writing_editor、写作提示与视图上下�
   assert.deepEqual(tool.output.render(null, '结果'), [{type: 'text', text: '结果'}])
   assert.equal(typeof tool.execute, 'function')
 
-  assert.equal(sections.length, 1)
+  assert.deepEqual(sections.map(s=>s.name), ['dsh-writing-guidance','dsh-writing-polish'])
   assert.equal(sections[0].name, 'dsh-writing-guidance')
   assert.equal(sections[0].order, 620)
   assert.equal(sections[0].complete, undefined)
