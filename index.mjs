@@ -2,19 +2,14 @@ import {Service} from '@deepseek-ai/cordis'
 import {TypertRemoteService,Remote,principalOf} from '@deepseek-ai/dsh-typert-protocol'
 import {defineDomain} from '@deepseek-ai/dsh-storage-domain'
 import {dshCachePath} from '@deepseek-ai/dsh-home-paths'
-import Schema from '@deepseek-ai/schemastery'
 import {z} from 'zod'
 import {Manuscripts} from './service.mjs'
 import {apply,inject} from './tools.mjs'
 
 export default class Writing extends TypertRemoteService {
   static inject=inject
-  static Config=Schema.object({
-    polishTier:Schema.union(['light','medium','heavy']).default('light').volatile(),
-  })
-  constructor(ctx,config){
+  constructor(ctx){
     super(ctx,'writingTogether')
-    this.config=config
     // Apply the two standard Remote decorators without a TypeScript build.
     for(const name of ['request','watch']){
       Remote(name==='watch'?{mode:'stream'}:name)(this[name],{name,kind:'method',addInitializer:f=>f.call(this)})
@@ -36,8 +31,7 @@ export default class Writing extends TypertRemoteService {
     }))
     this.books=new Manuscripts(this.ctx,domain.table('sessions'),dshCachePath('dsh-writing','history'))
     this.ctx.effect(()=>async()=>{await this.books.dispose();await domain.close()})
-    this.ctx.inject(['settings'],child=>child.effect(()=>child.settings.configure({auto:false},this.ctx.fiber)))
-    apply(this.ctx,this.books,this.config)
+    apply(this.ctx,this.books)
   }
   authorize(body){
     // Opaque JSON arguments cannot delegate a workspace capability to guests.

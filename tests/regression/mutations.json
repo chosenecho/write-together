@@ -1,21 +1,5 @@
 [
   {
-    "id": "polish-registration-missing",
-    "file": "tools.mjs",
-    "before": "ctx.systemPrompt.section({name:'dsh-writing-polish',order:621,text:()=>polishGuidance(config.polishTier.get())})",
-    "after": "",
-    "test": "polish.test.mjs",
-    "name": "W17 同一写作服务每次组装提示都使用最新已保存档位"
-  },
-  {
-    "id": "polish-tier-frozen",
-    "file": "tools.mjs",
-    "before": "text:()=>polishGuidance(config.polishTier.get())",
-    "after": "text:((tier)=>()=>polishGuidance(tier))(config.polishTier.get())",
-    "test": "polish.test.mjs",
-    "name": "W17 同一写作服务每次组装提示都使用最新已保存档位"
-  },
-  {
     "id": "close-steals-focus",
     "file": "client.js",
     "before": "      void m?.close(()=>queueMicrotask(()=>{\n        // Restore the closed view only when the user was on it and has not moved on.\n        if(!wasActive||userEpoch!==userAtClose)return\n        try{\n          if(side.mounted.getSnapshot()!==sid||activeTab(sid)!==fallback)return\n        }catch{return}\n        activate(sid,id)\n",

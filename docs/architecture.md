@@ -26,13 +26,6 @@ BUG-001 的基线是 0.3.12。切换会话后，旧会话的 `Entry` 停止轮�
 | 文件访问（`files.mjs`） | 通过 `workspaceFiles.scopeOf`、`ctx.fs` 和宿主权限策略解析目标。工作区内仅支持 UTF-8 的 .md、.txt，单文件最大 1 MiB。 |
 | 客户端（`client.js`、编辑器及 Markdown 模块） | 处理输入法、待提交输入、快捷键、手改历史、引用、焦点和滚动。CodeMirror 与 Lezer 共用原文，维护排版文字和源码位置映射。 |
 
-## 润色档位配置（W17）
-
-- `Writing.Config` 声明 `polishTier`，可选 `light`、`medium`、`heavy`，默认 `light`。配置字段使用 `.volatile()`，Loader 原地更新引用，写作服务和编辑器保持连接。Alpha 主线与 DSH 0.4.1-alpha.1 共同使用 Schemastery 3.21.1-alpha.1。
-- 有 `settings` 服务时，写作插件在自己的可选注入子上下文中用 `ctx.effect(() => child.settings.configure({ auto: false }, this.ctx.fiber))` 声明自带设置页，随插件 fiber 释放；无此服务时写作照常启动。`settings` 用实际插件 `Config` 校验枚举，由配置编辑器保存到 DSH profile 的 `cordis.patch.yml`；不另建数据库、settings 文件、`localStorage` 项或 HTTP 路由。写入被拒绝或版本冲突不更新生效档位。
-- `tools.mjs` 保留 `dsh-writing-guidance`。新增 `dsh-writing-polish`（`order: 621`），其 `text` 是函数，在每次组装请求时读取 `config.polishTier.get()` 并调用 `polishGuidance(tier)`，输出当前档位的边界和共同约束。只影响之后的请求与模型指引；不改写已发送请求、目标识别、参考稿只读、手改保护、磁盘保存、撤销或草稿恢复。插件不解析用户消息里的档位词。
-- 客户端在原有写作注入之外必需注入 `remote:settings`，仅按包名 `dsh-writing-together` 注册 `plugins.bundle.config`，不注册全局 `settings.section`，仅渲染三档单选组及状态。直连官方 DSH settings，不经 `writingTogether` 业务 RPC；命名空间 `ka-writing` 与 `cordis.patch.yml` 的插件条目 id 一致，由发布测试核对。页面通过 `describe` 读取 `value.polishTier`、`revision` 和顶层 `writable`，用 `update(ns, { polishTier: next }, revision)` 带条件写入，以响应的命名空间视图接受新状态。冲突 `settings/conflict` 重读，别处通知 `settings/document-updated` 只匹配 `ka-writing` 后重读；保存失败恢复上次确认显示，允许用户单次重试；卸载释放监听并忽略迟到反馈。规则与状态见[界面规范](ui-design.md#润色档位设置页)。
-
 ## 会话、文稿与视图
 
 旧版客户端及 Host 均按会话查找单稿。新版以会话和文稿身份共同查找编辑器与活动文件，保留单稿兼容入口。
