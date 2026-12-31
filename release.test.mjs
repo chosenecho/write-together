@@ -24,7 +24,7 @@ test('package.json 声明可发布入口，文件白名单固定只含运行所�
   assert.equal(pkg.dsh?.client?.platform, 'web')
 
   const expectedFiles = [...['en','zh','ja','es','fr','de','ru','pt'].map(lang=>`locale/${lang}.json`),'wire.mjs','submission.mjs','service.mjs','replica.mjs','tools.mjs',
-    'icons/icon.png', 'index.mjs', 'native.mjs', 'files.mjs', 'client.js', 'ui.mjs', 'editor.mjs', 'bundle.js',
+    'icons/icon.png', 'index.mjs', 'native.mjs', 'files.mjs', 'client.js', 'settings.mjs', 'ui.mjs', 'editor.mjs', 'bundle.js',
     'cordis.patch.yml', 'markdown/build.mjs', 'markdown/editor.mjs', 'markdown/layout.mjs',
     'markdown/package.json', 'markdown/package-lock.json', 'README.md', 'LICENSE', 'THIRD-PARTY-NOTICES.md',
   ].sort()
@@ -53,11 +53,12 @@ test('服务端和客户端入口引用的本地模块都在发布白名单内�
   }
   visit('index.mjs')
   visit('client.js')
-  assert.ok(seen.has('index.mjs') && seen.has('native.mjs') && seen.has('files.mjs'))
+  assert.ok(seen.has('index.mjs') && seen.has('native.mjs') && seen.has('files.mjs') && seen.has('settings.mjs'))
 
   const patch = read('cordis.patch.yml')
   assert.match(patch, /id:\s*ka-writing/)
   assert.match(patch, new RegExp('name:\\s*' + pkg.name + '\\b'))
+  assert.equal(pkg.peerDependencies['@deepseek-ai/schemastery'], '3.21.1-alpha.1')
 })
 
 test('bundle.js 内嵌构建后的 client.js 与编辑器代码，保留第三方许可声明', () => {
@@ -68,10 +69,15 @@ test('bundle.js 内嵌构建后的 client.js 与编辑器代码，保留第三�
   vm.runInNewContext(bundle, {window}, {filename: 'bundle.js'})
   assert.equal(entry.id, pkg.name)
   const plugin = entry.factory(name => {
+    if (name === '@deepseek-ai/dsh-client-ui-primitives/client') return {Button: 'button'}
     assert.equal(name, 'react')
     return {}
   })
   assert.equal(typeof plugin.apply, 'function')
+  assert.ok(plugin.inject.includes('locale'))
+  assert.ok(plugin.inject.includes('remote:settings'), '设置页按宿主规范注入设置服务')
+  assert.ok(!bundle.includes('settings.section'))
+  assert.ok(bundle.includes('plugins.bundle.config') && bundle.includes('settings/document-updated') && bundle.includes('ka-writing'))
   assert.ok(!bundle.includes('require("@codemirror")'), '编辑器已打包，不应在运行时按模块名加载 CodeMirror')
   for (const name of ['@codemirror/view', '@codemirror/state', '@codemirror/commands', '@lezer/markdown', '@marijn/find-cluster-break'])
     assert.ok(bundle.includes(name), '缺少许可声明: ' + name)
