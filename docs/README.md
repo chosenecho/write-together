@@ -6,7 +6,7 @@
 
 ## 实现
 
-按[协作约定](../AGENTS.md)开展维护。先用[产品需求](PRD.md)确认用户应得到的结果，再按[架构设计](architecture.md)追查文稿身份、保存回执和写入保护。分栏、选区与冲突提示见[界面规范](ui-design.md)。开发 0.4.1-alpha.1 候选时先看 [Alpha 041 约定](alpha-041.md)，其中说明公开提交信号、迁移后的写入条件和验证边界。
+按[协作约定](../AGENTS.md)开展维护。先用[产品需求](PRD.md)确认用户应得到的结果，再按[架构设计](architecture.md)追查文稿身份、保存回执和写入保护。分栏、选区与冲突提示见[界面规范](ui-design.md)。正式版仅支持 DSH 0.4.0-rc.2。[Alpha 适配记录](alpha-041.md)保留候选版的接口差异。
 
 仓库根目录放宿主服务、客户端和编辑器源码。跨稿授权与保存恢复从[文稿服务](../service.mjs)查起。`markdown/` 负责 Markdown 编辑、排版和客户端构建。修改编辑器后用 `npm run build:editor` 重建根目录的 `bundle.js`。`locale/` 存放界面译文，`icons/` 存放插件图标。
 

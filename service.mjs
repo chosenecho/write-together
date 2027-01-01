@@ -43,12 +43,153 @@ async function resolveAssignment(documents,a,load){
       }
     }
   }
-  const text=a.text.replaceAll('\\','/')
-  const editing=/(修改|改写|只改|润色|改成|改为|改一下|补充|追加|加上|另加|换成|替换|重写|改动|撤销|重做|关闭|续写|编辑|删掉|删除|改|edit|revise|rewrite|append|undo|redo)/i
+  // Replacement prose and quoted manuscript titles are data, even when they contain verbs.
+  const request=a.text.replaceAll('\\','/')
+    .replace(/(加上|添加|插入|追加|写入|改成|改为|换成|替换为|正文是)[：:\s]*(?:“[^”]*”|「[^」]*」|"[^"]*")/gu,'$1 ')
+    .replace(/(?:把|将)\s*(?:“[^”]*”|「[^」]*」|"[^"]*")\s*(?=写入|插入|追加|加到)/gu,' ')
+  const editing=/(修改|改写|只改|润色|改成|改为|改一下|补充|追加|加上|另加|插入|写入|添加|换成|替换|重写|改动|撤销|重做|关闭|续写|编辑|删掉|删除|改|edit|revise|rewrite|append|undo|redo)/i
   const reference=/(参考|借鉴|模仿|参照|对照|reference)/i
-  const compare=/(比较|对比|compare)/i.test(text)
-  const readOnly=/(只讨论|只比较|只对比|不要改稿|do not edit)/i.test(text)||compare&&!editing.test(text)
-    ||/(?:^|[，。；,;\s])(?:请)?不(?:要)?(?:修改|改动)(?:原文|文稿|文件)?(?:[。！!\s]|$)/.test(text)
+  const clauseBreak=/[，。；！？,;!?\n]|但是?|不过|然而|可是/u
+  // Offsets refer to the original request, including punctuation and turns
+  // such as “只改甲但乙不要改”. Call with title contents masked.
+  function mapClauses(input,visit){
+    let start=0
+    return input.split(new RegExp('('+clauseBreak.source+')','u')).map((part,i)=>{
+      const offset=start
+      start+=part.length
+      return i%2?part:visit(part,offset)
+    }).join('')
+  }
+  // “给修改建议” asks for feedback. “把修改建议写入…” still contains an
+  // independent writing instruction after removing the noun phrase.
+  const advice=/(?:修改|改进|改写|润色|编辑|修订)(?:的)?(?:建议|意见)(?!书)|(?:怎么|怎样|如何)(?:修改|改写|改动|改|润色|重写)|(?:提(?:出)?|给(?:出)?|提供|列出|想听|需要|征求|写)(?:几|一些|[一二三四五六七八九十两\d]+)?(?:条|点|个)?(?:建议|意见)(?!书)/gu
+  const withoutAdvice=s=>s.replace(advice,' ')
+  function feedbackOnly(s){
+    const remaining=withoutAdvice(s)
+    return remaining!==s&&!editing.test(remaining)
+  }
+  // A comparison may follow arbitrary politeness or a separate edit. Mask
+  // title contents at their original offsets before finding the boundaries.
+  const comparison=/比较|对比|\bcompare\b/iu
+  // Use one vocabulary for standalone edits and edits after a comparison.
+  const thenEdit=new RegExp('(?:然后|随后|接着|之后|再|并且?|(?<![最先前]|'+editing.source+')后)\\s*(?=请|只|仅|帮我|把|将|对|在|'+editing.source+')','igu')
+  const instructions=request.replace(/《[^》\n]+》/gu,title=>' '.repeat(title.length))
+  const compare=comparison.test(instructions)
+  // A second clause may still describe material (“但又删掉的段落”).
+  // Check the action's grammatical role on both sides of a comparison.
+  const edits=new RegExp(editing.source,'igu')
+  function requestedEdit(s){
+    const verbs=withoutAdvice(s)
+    for(const v of verbs.matchAll(edits)){
+      if(!/^(?:过|后)?[的了]/u.test(verbs.slice(v.index+v[0].length)))return true
+    }
+    return false
+  }
+  const aliases=[...names].sort(([x],[y])=>y.length-x.length)
+  // Apply identical path, quotation and overlap rules before and after filtering.
+  function* mentions(text,used=[]){
+    for(const [alias,ids] of aliases){
+      let pos=-1
+      while((pos=text.indexOf(alias,pos+1))>=0){
+        const end=pos+alias.length
+        if(used.some(([l,r])=>pos<r&&end>l))continue
+        const before=text.slice(0,pos),after=text.slice(end)
+        const prefix=before.split(clauseBreak).pop().replace(/[《「“"\s]+$/u,'')
+        const suffix=after.replace(/^[》」”"\s]+/u,'')
+        const quoted=/[《「“"]$/.test(before)&&/^[》」”"]/.test(after)
+        const direct=/(?:改|修改|改写|润色|编辑|撤销|重做|关闭|续写|重写|只在|把|将|给|在|edit|revise|append to)(?:一下|一篇)?$/iu.test(prefix)
+        if(!quoted&&!direct&&!/\.(md|txt)$/i.test(alias)&&!alias.includes('/'))continue
+        if(!quoted&&/[\w./-]/.test(before.at(-1)??'')&&/^[\w.]/.test(alias))continue
+        if(!quoted&&/^[\w./-]/.test(after)&&/[\w.]$/.test(alias))continue
+        used.push([pos,end])
+        yield {alias,ids,pos,end,before,after,prefix,suffix,quoted,direct}
+      }
+    }
+  }
+  const described=new Set()
+  const text=compare?mapClauses(instructions,(plain,offset)=>{
+    const clause=request.slice(offset,offset+plain.length)
+    const match=comparison.exec(plain)
+    if(!match)return editing.test(withoutAdvice(plain))&&!requestedEdit(plain)?' ':clause
+    const mentioned=[...mentions(clause)]
+    const before=plain.slice(0,match.index)
+    const start=match.index+match[0].length
+    // A single subject can carry into a later edit with an omitted object.
+    // Keep it separate so “《乙》的结尾比较长，只改《甲》” never grants both.
+    if(match[0]==='比较'&&!editing.test(plain)&&!reference.test(plain)&&
+       !comparison.test(plain.slice(start))&&plain.slice(start).trim()&&
+       !clause.slice(start).includes('《')&&mentioned.length===1&&mentioned[0].end<=match.index){
+      if(requestedEdit(instructions.slice(offset+plain.length))){
+        described.add(mentioned[0].alias)
+        return ' '
+      }
+    }
+    // In “把《稿》里比较长的段落删掉”, 比较 qualifies the object of an edit.
+    // Require an object before 比较 and no title or edit in the qualifier.
+    const attr=plain.indexOf('的',start)
+    if(match[0]==='比较'&&attr>start&&/(?:把|将|中|里)/u.test(before)&&
+       !clause.slice(start,attr).includes('《')&&!editing.test(plain.slice(start,attr))&&
+       editing.test(withoutAdvice(plain.slice(attr+1))))return clause
+    const keep=requestedEdit(before)?clause.slice(0,match.index):''
+    for(const next of plain.slice(start).matchAll(thenEdit)){
+      const from=start+next.index+next[0].length
+      if(!requestedEdit(plain.slice(from)))continue
+      return keep+' '+clause.slice(from)
+    }
+    return keep+' '
+  }):request
+  // Preserve offsets so intent and title matching use the same denial spans.
+  const directive=text.replace(/《[^》\n]+》/gu,title=>'《'+' '.repeat(title.length-2)+'》')
+  const deny=/(?:不(?:需要|要|用|必|许|能|想)?|别|勿|禁止)\s*(?:再|去|直接)?\s*/u
+  const action='(?:'+editing.source+'|动)(?:一下)?'
+  const negation=deny.source+action
+  const selection=/(?:这一?[段句]话?|选中(?:的)?(?:片段|内容|文字)?|引用(?:的)?(?:片段|内容|文字)?)/u
+  const object='(?:'+selection.source+'|正文|原文|原稿|文稿|文件|标题)'
+  const excluded=new RegExp([
+    deny.source+'(?:在|往|向|给|把|将|对).*?'+action,
+    object+'\\s*(?:请|先)?\\s*'+negation,
+    negation
+  ].join('|'),'iu')
+  // A denial covers coordinated actions in the same clause, never a later
+  // explicit “只改…” or a separately requested edit in another clause.
+  const restart=new RegExp('(?:只|仅)\\s*(?='+editing.source+'|把|将|在|对)','iu')
+  const denied=[]
+  const remaining=mapClauses(directive,(clause,offset)=>{
+    const match=excluded.exec(clause)
+    if(!match)return clause
+    const before=clause.slice(0,match.index)
+    const from=editing.test(withoutAdvice(before))?match.index:0
+    const after=match.index+match[0].length
+    const next=restart.exec(clause.slice(after))
+    const end=next?after+next.index:clause.length
+    const span=clause.slice(from,end)
+    denied.push({start:offset+from,end:offset+end,span})
+    return clause.slice(0,from)+' '+clause.slice(end)
+  })
+  const hasDenial=denied.length>0
+  const bodyDenied=denied.some(({span})=>!span.includes('《')&&/正文|原文|原稿|文稿|文件/.test(span))
+  const selectionDenied=denied.some(({span})=>selection.test(span))
+  const intent=withoutAdvice(remaining)
+  const affirmative=editing.test(intent)
+  const titleEdit=bodyDenied&&intent.split(clauseBreak).some(clause=>{
+    const title=clause.lastIndexOf('标题')
+    if(title<0)return false
+    const before=clause.slice(0,title)
+    return editing.test(before.split(reference).at(-1))||!reference.test(before)&&editing.test(clause.slice(title+2))
+  })
+  const discussion=/(?:只|仅)(?:讨论|比较|对比|聊聊)|do not edit/i.test(instructions)
+  // Protect existing manuscripts independently of a separate, explicit
+  // commission. A tool's separate flag alone never grants this permission.
+  // This exception only covers two complete clauses. In particular, a
+  // prefix such as “另写一篇” may be followed by a refusal or a question.
+  const preserve=/^(?:请)?(?:(?:原稿|正文|原文|当前稿|《[^《》\n]+》)\s*(?:不要|别)(?:修改|改动|改|动)|(?:不要|别)(?:修改|改动|改|动)\s*(?:原稿|正文|原文|当前稿|《[^《》\n]+》))$/u
+  const commission=/^(?:请)?(?:帮我)?(?:再写一篇|另(?:外)?写一篇|另起一篇|单独写一篇)\s*(?:《[^《》\n]+》)?\s*(?:并保存)?[。.!！]?$/u
+  const clauses=request.trim().split(/[，,；;。]\s*(?=.)/u)
+  const newOnly=hasDenial&&!discussion&&!compare&&!affirmative&&clauses.length===2&&
+    preserve.test(clauses[0].trim())&&commission.test(clauses[1].trim())
+  const readOnly=discussion||/不要改稿/i.test(instructions)
+    ||bodyDenied&&!titleEdit
+    ||(compare||hasDenial||intent!==remaining)&&!affirmative
   const targets=new Set(),sources=new Set(),used=[]
   let unclear=a.ambiguous
   const quoted=new Set(a.quotes.map(q=>q.id))
@@ -56,32 +197,32 @@ async function resolveAssignment(documents,a,load){
   // Resolve full paths first. The example itself must not match a short title.
   let explicitPath,namedTwin=false
   if(example)used.push([example.index,example.index+example[0].length])
-  for(const [alias,ids] of [...names].sort(([x],[y])=>y.length-x.length)){
-    let pos=-1
-    while((pos=text.indexOf(alias,pos+1))>=0){
-      const end=pos+alias.length
-      if(used.some(([l,r])=>pos<r&&end>l))continue
-      const before=text.slice(0,pos),after=text.slice(end)
-      const prefix=before.split(/[，。；,;\n]/).pop().replace(/[《「“"\s]+$/u,'')
-      const suffix=after.replace(/^[》」”"\s]+/u,'')
-      const quoted=/[《「“"]$/.test(before)&&/^[》」”"]/.test(after)
-      const direct=/(?:改|修改|改写|润色|编辑|撤销|重做|关闭|续写|重写|只在|把|将|给|在|edit|revise|append to)(?:一下|一篇)?$/iu.test(prefix)
-      if(!quoted&&!direct&&!/\.(md|txt)$/i.test(alias)&&!alias.includes('/'))continue
-      if(!quoted&&/[\w./-]/.test(before.at(-1)??'')&&/^[\w.]/.test(alias))continue
-      if(!quoted&&/^[\w./-]/.test(after)&&/[\w.]$/.test(alias))continue
-      used.push([pos,end])
-      const source=reference.test(prefix)&&!direct||/^(?:作|当)为?参考/.test(suffix)||/不(?:要)?(?:修改|改动|改)$/.test(prefix)
-      if(!source&&!editing.test(text)&&!direct)continue
-      if(!source&&ids.size>1)unclear=true
-      if(!source&&alias.includes('/')&&(example||a.quotes.length)){
-        const leaf=alias.split('/').at(-1)
-        if(names.get(leaf)?.size>1)namedTwin=true
-        const full=quoted||(direct||!before||/[\s，。；,;]$/u.test(before))&&
-          (!after||/^[\s，。；,;]/u.test(after)||!example&&/^(这一段|的)/u.test(after))
-        if(full&&/\.(md|txt)$/i.test(leaf))explicitPath=alias
-      }
-      for(const id of ids)(source?sources:targets).add(id)
+  for(const {alias,ids,pos,end,before,after,prefix,suffix,quoted,direct} of mentions(text,used)){
+    // A trailing role belongs to this mention, never to a later title or clause.
+    const role=suffix.replace(/^(?:中?的|中)?(?:第?[一二三四五六七八九十百\d]+[段章节句]话?|开头|结尾|片段|这段|这句|语气|写法|风格)\s*/u,'')
+    const trailing=/^[，,：:]?[ \t]*(?:仅|只)?(?:供参考|(?:作|当)为?(?:参考|例子?|范例|示例)|为例)/u.test(role)
+    const commentary=feedbackOnly(prefix+' '+suffix.split(clauseBreak,1)[0])
+    const source=reference.test(prefix)&&!direct||trailing||denied.some(d=>d.start<=pos&&pos<d.end)||commentary
+    if(!source&&!affirmative&&!direct)continue
+    if(!source&&ids.size>1)unclear=true
+    if(!source&&alias.includes('/')&&(example||a.quotes.length)){
+      const leaf=alias.split('/').at(-1)
+      if(names.get(leaf)?.size>1)namedTwin=true
+      const full=quoted||(direct||!before||/[\s，。；,;]$/u.test(before))&&
+        (!after||/^[\s，。；,;]/u.test(after)||!example&&/^(这一段|的)/u.test(after))
+      if(full&&/\.(md|txt)$/i.test(leaf))explicitPath=alias
     }
+    for(const id of ids)(source?sources:targets).add(id)
+  }
+  if(!targets.size&&affirmative){
+    for(const name of described){
+      const ids=names.get(name)
+      if(ids?.size!==1){unclear=true;continue}
+      const [id]=ids
+      if(sources.has(id))unclear=true
+      else targets.add(id)
+    }
+    if(targets.size>1)unclear=true
   }
   if(example||namedTwin){
     const refs=open.filter(d=>quoted.has(d.id)).map(d=>{
@@ -116,12 +257,22 @@ async function resolveAssignment(documents,a,load){
       if(q.revision!==book.revision||q.end<=q.start||q.end>book.m.snapshot().text.length)unclear=true
     }
   }
-  const passage=/(这段|这句|选中|引用|this (selection|passage))/i.test(text)&&!reference.test(text)
-  if(!targets.size&&quoted.size&&passage&&editing.test(text)){
+  const quoteSource=/(?:这段|这句|选中片段|引用)[，, ]*(?:仅|只)?(?:供参考|作为?参考|为例)|(?:参考|借鉴|参照|模仿)(?:这段|这句|选中|引用)/u.test(text)
+  if(quoteSource&&quoted.size===1&&!targets.size)sources.add([...quoted][0])
+  const passage=(selection.test(intent)||/this (selection|passage)/i.test(intent))&&!quoteSource
+    &&(!reference.test(text)||sources.size&&/(?:修改|改|润色|重写)(?:一下)?这[段句]/u.test(intent))
+  if(!targets.size&&quoted.size&&passage&&affirmative){
     if(quoted.size>1)unclear=true
     else targets.add([...quoted][0])
   }
   const fallback=a.id===undefined&&open.length===1?open[0].id:a.id
+  // Neither a discarded comparison nor a protected passage in a named
+  // manuscript authorizes an implicit edit of a different, active manuscript.
+  // Passage-level protection cannot be enforced by a whole-file write.
+  if(affirmative&&!targets.size&&!readOnly&&!/当前稿/u.test(intent)&&
+     (/《[^》]+》/u.test(request)||!mentions(request).next().done))unclear=true
+  if(!targets.size&&fallback&&!sources.has(fallback)&&quoted.size===1&&selectionDenied&&/(?:修改|改|润色|重写)当前稿/u.test(intent))
+    targets.add(fallback)
   const single=targets.size===1?[...targets][0]:undefined
   const id=single??a.current??fallback
   if(!targets.size&&sources.has(id)&&!readOnly)unclear=true
@@ -130,7 +281,8 @@ async function resolveAssignment(documents,a,load){
     const files=documents.filter(d=>quoted.has(d.id)).map(d=>d.path.split(/[\\/]/).at(-1))
     if(!reference.test(text)||quoted.size===2&&files.length===2&&files[0]===files[1])unclear=true
   }
-  return {target:unclear||targets.size>1?null:id,targets,sources,unclear,readOnly}
+  const referenceOnly=(sources.size>0||quoteSource)&&!affirmative&&!/另存|保存|复制|命名|起草|写一/.test(text)
+  return {target:unclear||targets.size>1?null:id,targets,sources,unclear,newOnly,readOnly:readOnly||referenceOnly}
 }
 
 const namingPrompt='请为文稿起一个具体名称，不要使用“未命名”。无法确定名称时请询问用户。'
@@ -410,7 +562,7 @@ export class Manuscripts {
     const text=Array.isArray(data?.content)?data.content.map(c=>c.text??'').join('\n'):String(data?.content??'')
     const quotes=[...text.matchAll(/\[(?:写作引用|Writing quote) ([a-f\d-]{36}|legacy) ([^\s]+) (\d+)-(\d+)\]/g)]
       .map(([,id,revision,start,end])=>({id,revision,start:+start,end:+end}))
-    const message={rpc,quotes,text:text.split('\n').filter(l=>!l.startsWith('>')).join('\n').slice(-4096)}
+    const message={rpc,quotes,text:text.split('\n').filter(l=>!/^\s*>/.test(l)).join('\n').slice(-4096)}
     const turn=this.turns.get(sid)
     if(turn){turn.messages.push(message);delete turn.current}
     else this.messages.set(sid,message)
@@ -449,12 +601,13 @@ export class Manuscripts {
     if(turn?.switched&&action!=='state')throw Error('文稿已关闭或切换，请确认目标')
     const a=this.assignment(sid)
     const load=id=>this.load(sid,this.documentId(id))
-    const {target,targets,unclear,readOnly}=await resolveAssignment(documents,a,load)
+    const {target,targets,unclear,readOnly,newOnly}=await resolveAssignment(documents,a,load)
     const id=specified??target
     if(specified&&!documents.some(d=>d.id===specified))throw Error('无法确认文稿，请重新选择')
     const change=['undo','redo','copy','close','save'].includes(action)
     if(change&&targets.size&&id&&!targets.has(id))throw Error('请核对修改目标')
-    if((change||action==='create')&&(unclear||readOnly))throw Error('请先确认文稿和修改意图')
+    const allowNew=action==='create'&&newOnly
+    if((change||action==='create')&&(unclear||readOnly&&!allowNew))throw Error('请先确认文稿和修改意图')
     const summary=documents.filter(d=>!d.hidden||d.id===id).map(({id,path,dirty,fresh})=>({document_id:id,path,dirty,fresh}))
     const meta={active_document_id:target??null,
       ...(unclear&&{requires_clarification:true,notice:'无法确定修改哪篇。请直接在对话里用文件名和目录询问并结束本轮，不要继续调用工具。收到下一条消息后再处理。'}),
@@ -486,7 +639,7 @@ export class Manuscripts {
     if(action==='create'&&typeof text==='string'){
       const another=/再(?:帮我)?写(?:一|另)|另写|另一篇|另外写|另起|单独(?:新建|写)|新开|another (piece|article|story)|separate (piece|draft|file)/i.test(a.text)||
         (args.separate===true&&!a.pristine)
-      if(id&&!another){
+      if(id&&!another&&!newOnly){
         const b=await load(id)
         if(a.pristine||b.pristine){
           if(a.id&&a.id!==id)throw Error('请确认起稿目标')
@@ -555,7 +708,7 @@ export class Manuscripts {
       if(d.fresh||d.pending)throw Error('请先核对文稿的保存状态')
       if(sources.has(d.id)|| (targets.size?!targets.has(d.id):(multi||a.id===null)&&d.id!==id))
         throw Error('请明确目标文稿，不能改写参考稿')
-      if(!targets.size&&a.quotes.length===1&&a.quotes[0].id!==d.id&&!/参考|借鉴|reference/i.test(a.text))
+      if(!targets.size&&a.quotes.length===1&&a.quotes[0].id!==d.id&&!sources.has(a.quotes[0].id)&&!/参考|借鉴|reference/i.test(a.text))
         throw Error('请确认要修改引用来源还是当前稿')
       const source=await load(d.id)
       for(const q of a.quotes.filter(q=>q.id===d.id)){

@@ -131,7 +131,7 @@ class Session:
         result = {'id': sc['id'], 'title': sc['title'], 'covers': sc['covers'], 'host': 'Web',
                   'mocked': True, 'status': 'pass', 'reason': None, 'steps': [], 'pageerrors': []}
         self.out.mkdir()
-        model = ModelServer(preset=self.cfg.get('preset', 'ptc'))
+        model = ModelServer(preset=self.cfg.get('preset', 'standard'))
         host = Host(self.out / 'host', model.base_url, self.cfg)
         try:
             host.prepare()
@@ -440,7 +440,7 @@ def load_scenario(path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('prefix', nargs='?', default='', help='scenario filename prefix, e.g. w03')
-    parser.add_argument('--preset', choices=['ptc', 'standard'], default='ptc')
+    parser.add_argument('--preset', choices=['ptc', 'standard'], default='standard')
     args = parser.parse_args()
     prefix = args.prefix.lower()
     folder = Path(__file__).resolve().parents[1] / 'scenarios'

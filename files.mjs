@@ -78,7 +78,7 @@ export async function document(ctx, {sessionId, action, path, text, version, sig
   if(policyService && !session) throw Error('session')
   const policy=policyService?.resolve({session})
   signal?.throwIfAborted()
-  const saved = await fs.writeText(file,text,{createMode:0o644,expected:intent},signal,policy)
+  const saved = await fs.writeText(file,text,intent,signal,policy)
   return {version:saved.version,workspaceId:rootDir,filePath:fs.processPath(file)}
 }
 

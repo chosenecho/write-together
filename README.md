@@ -24,7 +24,7 @@
 
 [让 AI 安装](https://github.com/ChosenEcho/try-together/blob/main/document/install-ai.md)
 
-一起写作（`dsh-writing-together`）可独立使用。本仓版本为 `0.8.3`，支持 DeepSeek Harness `0.4.0-rc.1` 至 `0.4.0-rc.2` 的 Web 客户端。
+一起写作（`dsh-writing-together`）可独立使用。本仓版本为 `0.8.4`，仅支持 DeepSeek Harness `0.4.0-rc.2` 的 Web 客户端。
 
 ### 从旧版升级
 

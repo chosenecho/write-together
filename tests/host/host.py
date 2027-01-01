@@ -109,17 +109,16 @@ class Host:
         (self.profile / 'package.json').write_text(json.dumps(
             {'name': 'tt-profile', 'private': True, 'dsh': {'profile': {'bundles': bundles}}, 'dependencies': deps},
             indent=2), encoding='utf8')
-        preset = self.cfg.get('preset', 'ptc')
+        preset = self.cfg.get('preset', 'standard')
         if preset not in ('ptc', 'standard'):
             raise ValueError(f'unknown test preset: {preset}')
         self.builds['preset'] = preset
-        # Leave the default unmodified so a change upstream breaks the PTC check.
-        legacy = '''- id: agent-preset-registry
+        # Leave the default unmodified so a change upstream breaks the standard check.
+        override = '''- id: agent-preset-registry
   config:
-    default: standard
-    legacyEnabled: true
-''' if preset == 'standard' else ''
-        (self.profile / 'cordis.patch.yml').write_text(legacy + f'''- id: agent-default-model
+    default: ptc
+''' if preset == 'ptc' else ''
+        (self.profile / 'cordis.patch.yml').write_text(override + f'''- id: agent-default-model
   config:
     provider: tt
     model: tt-model

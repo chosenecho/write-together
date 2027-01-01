@@ -81,7 +81,7 @@ class FailureSession(Session):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--preset', choices=['ptc', 'standard'], default='ptc')
+    parser.add_argument('--preset', choices=['ptc', 'standard'], default='standard')
     cfg = config.load()
     cfg['preset'] = parser.parse_args().preset
     runtime.ensure(cfg)

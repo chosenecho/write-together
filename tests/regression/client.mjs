@@ -5,11 +5,14 @@ import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 const pkg = JSON.parse(readFileSync('package.json', 'utf8'))
-assert.equal(pkg.engines.dsh, '0.4.1-alpha.1')
+assert.equal(pkg.engines.dsh, '0.4.0-rc.2')
 for (const [name, version] of Object.entries(pkg.peerDependencies)) {
   if (name.startsWith('@deepseek-ai/dsh-')) assert.equal(version, pkg.engines.dsh, name)
 }
-assert.equal(pkg.peerDependencies['@deepseek-ai/cordis'], '4.3.1-alpha.1')
+assert.equal(pkg.peerDependencies['@deepseek-ai/cordis'], '4.3.0')
+assert.equal(pkg.devDependencies['@deepseek-ai/dsh-tools'], pkg.engines.dsh)
+const markdown = JSON.parse(readFileSync('markdown/package.json', 'utf8'))
+assert.equal(markdown.dependencies['@deepseek-ai/dsh-typert-protocol'], pkg.engines.dsh)
 assert.equal(pkg.name, 'dsh-writing-together')
 assert.equal(pkg.exports['.'], './index.mjs')
 assert.equal(pkg.exports['./client'], './bundle.js')
