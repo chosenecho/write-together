@@ -123,9 +123,19 @@ def exercise(p, host, model, out, evidence):
     say("润色 A/story.md 的结尾", dict(action="state"))
     first = json.loads(model.turn_calls()[0]["result"])
     assert first["active_document_id"] == first["document_id"]
-    assert first["path"] == "A/story.md" and "explicit_document_id" not in first
+    assert first["path"] == "修订.md" and "explicit_document_id" not in first
+    paths = {d["path"]: d["document_id"] for d in first["documents"]}
+    assert paths["A/story.md"] != paths["B/story.md"]
     say("请修改《story》的结尾", dict(action="state"))
-    assert json.loads(model.turn_calls()[0]["result"])["requires_clarification"]
+    same = json.loads(model.turn_calls()[0]["result"])
+    assert same["active_document_id"] == first["active_document_id"]
+    assert same["path"] == first["path"] and not same.get("requires_clarification")
+    say("查看 A 的状态", dict(action="state", document_id=paths["A/story.md"]))
+    selected = json.loads(model.turn_calls()[0]["result"])
+    assert selected["path"] == "A/story.md"
+    assert selected["active_document_id"] == first["active_document_id"]
+    assert (host.work / "A/story.md").read_text("utf8") == "alpha A"
+    assert (host.work / "B/story.md").read_text("utf8") == "beta B"
     say("查看当前稿", dict(action="state"))
     assert json.loads(model.turn_calls()[0]["result"])["path"] == "修订.md"
     menu("新建文稿")

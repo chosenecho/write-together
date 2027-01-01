@@ -56,6 +56,10 @@ test('工作区写入携带实时会话沙箱策略，只读策略拒绝保存�
   assert.equal(seen[1].policy, policy)
   await assert.rejects(document(ctx, {sessionId: 's', action: 'create', path: 'b.md', text: 'draft'}), /denied/)
 
+  await assert.rejects(document(ctx, {sessionId: 's', action: 'save', path: '投稿/a.md', text: '另稿', version: '2'}), /denied/)
+  assert.deepEqual(seen.map(entry=>entry.path), ['/selected/a.md','/selected/a.md','/selected/b.md','/selected/投稿/a.md'])
+  assert.deepEqual(seen.at(-1).intent,{kind:'replaceIfVersion',version:'2'})
+
   ctx.sessions.get = () => undefined
   await assert.rejects(document(ctx, {sessionId: 's', action: 'create', path: 'c.md', text: 'draft'}), /session/)
 })

@@ -61,14 +61,9 @@ test('apply 常驻注册唯一的 writing_editor、写作提示与视图上下�
   assert.deepEqual(tool.parameters.mode.enum,['source','formatted'])
   assert.match(guidance,/no.overwrite|overwrite.*destination/i)
   assert.match(guidance, /discussion read-only/)
-  assert.match(guidance, /state.*saved and dirty.*saved.*command line.*dirty.*copy\(path\)/)
-  assert.match(guidance, /writing_editor undo\/redo once per AI turn.*toolbar/)
-  assert.match(guidance, /state.*file_path.*grep.*read.*edit.*write.*apply_patch/)
-  assert.match(guidance, /truncated.*range.*pwsh.*bash/)
-  assert.match(guidance, /reread and continue in this turn/)
-  assert.match(guidance, /unconfirmed, stop and report/)
-  assert.match(guidance, /reopen.*without writing again/)
-  assert.match(guidance, /Never retry or poll for display/)
+  for(const fact of ['saved and dirty','copy(path)','undo/redo','file_path','document_id','UTF-16','unconfirmed','visible=false'])
+    assert.ok(guidance.includes(fact),fact)
+  assert.doesNotMatch(guidance,/grep.*read.*edit|pwsh.*bash/)
   assert.doesNotMatch(guidance + JSON.stringify(tool.parameters) + tool.description, /longText|replace|documentTarget/i)
 
   assert.equal(contexts.length, 1)
@@ -79,77 +74,53 @@ test('apply 常驻注册唯一的 writing_editor、写作提示与视图上下�
   assert.equal(view.text({session: {id: 's'}}), '')
 })
 
-test('PTC 内部编辑器失败阻止同程序建稿、原生代写和本轮下一次程序，下一轮恢复',async()=>{
-  const {hooks,tools,service}=load(),agent={session:{id:'a'}},parent={token:Symbol()}
-  const event=type=>hooks.get('session/event')[0](agent.session,{type,data:{}})
-  const pre=(name,who=agent)=>hooks.get('tools/pre-execute')[0]({name,agent:who},async()=>({kind:'allow'}))
-  const create=()=>tools[0].execute({action:'create',path:'new.md',text:'x'},{agent})
-  let routed=0
-  service.route=async()=>{routed++;return {success:true}}
-  for(const outcome of [{isError:false,value:'{"success":false}'},{isError:true},{isError:false,value:'unknown'}]){
+test('编辑器出错后仍允许同轮操作独立稿件，直接调用与嵌套调用均无全局封锁',async()=>{
+  const {hooks,tools,service}=load(),agent={session:{id:'s'}}
+  const event=(type,data={})=>hooks.get('session/event')[0](agent.session,{type,data})
+  assert.equal(hooks.has('tools/pre-execute'),false)
+  const routed=[]
+  service.route=async(_,args)=>{
+    routed.push(args.path)
+    if(args.path==='a.md')throw Error('文件已存在')
+    return {success:true,path:args.path}
+  }
+  for(const nested of [true,false]){
     event('turn/start')
-    const result=hooks.get('tools/result')[0]
-    result({agent,parent,name:'read'},outcome)
-    result({agent,parent,name:'writing_editor'},{isError:false,value:'{"success":true}'})
-    assert.equal((await pre('run_code')).kind,'allow')
-    result({agent,parent,name:'writing_editor'},outcome)
-    const before=routed
-    assert.match(await create(),/停止/);assert.equal(routed,before)
-    for(const name of ['run_code','edit','write','apply_patch','pwsh'])assert.equal((await pre(name)).kind,'deny')
-    assert.equal((await pre('read')).kind,'allow')
-    assert.equal((await pre('run_code',{session:{id:'b'}})).kind,'allow')
-    event('turn/end');event('turn/start')
-    assert.equal((await pre('run_code')).kind,'allow')
-    assert.equal(JSON.parse(await create()).success,true);assert.equal(routed,before+1)
+    const invoke=async path=>tools[0].execute({action:'create',path,text:'text'},{agent})
+    event('tool/call',{name:'writing_editor',callId:'a'})
+    const value=await invoke('a.md')
+    assert.deepEqual(JSON.parse(value),{success:false,error:'文件已存在'})
+    if(nested){
+      for(const handler of hooks.get('tools/result')??[])handler({agent,parent:{},name:'writing_editor'},{value,isError:true})
+    }else event('tool/result',{message:{toolCallId:'a',isError:true,content:[{text:value}]}})
+    assert.deepEqual(JSON.parse(await invoke('b.md')),{success:true,path:'b.md'})
+    event('turn/end')
+  }
+  assert.deepEqual(routed,['a.md','b.md','a.md','b.md'])
+})
+
+test('补名和仅展示失败保留原始回执，不伪报写入成功',async()=>{
+  const {tools,service}=load(),agent={session:{id:'s'}}
+  for(const result of [{success:false,saved:false,needs_name:true},{success:false,displayFailed:true,saved:true,path:'a.md'}]){
+    service.route=async()=>result
+    const actual=JSON.parse(await tools[0].execute({action:'reveal'},{agent}))
+    for(const [key,value] of Object.entries(result))assert.equal(actual[key],value)
+    if(result.saved)assert.equal(actual.displayOnly,true)
   }
 })
 
-test('PTC 保留补名和仅展示失败的例外，宿主错误不得伪装成补名',async()=>{
-  const {hooks}=load(),agent={session:{id:'s'}}
-  const settle=(value,isError=false)=>hooks.get('tools/result')[0]({agent,name:'writing_editor',parent:{token:Symbol()}},{isError,value:JSON.stringify(value)})
-  const check=async()=> (await hooks.get('tools/pre-execute')[0]({agent,name:'edit'},async()=>({kind:'allow'}))).kind
-  const naming={success:false,needs_name:true,saved:false}
-  settle(naming);assert.equal(await check(),'allow')
-  settle({success:false,displayOnly:true,displayFailed:true,saved:true});assert.equal(await check(),'allow')
-  settle(naming,true);assert.equal(await check(),'deny')
-})
-
-test('编辑器失败只在当轮阻止代码类兜底工具，另一会话和下一轮恢复', async () => {
-  const {hooks} = load()
-  const session = {id: 'a'}
-  const event = (type, data) => hooks.get('session/event')[0](session, {type, data})
-  const check = async (name, target = session) => (await hooks.get('tools/pre-execute')[0]({name, agent: {session: target}}, async () => ({kind: 'allow'}))).kind
-  for (const text of ['Error: unknown tool "writing_editor"', '编辑器未确认', '{"success":false}']) {
-    event('tool/call', {name: 'writing_editor', callId: '1'})
-    event('tool/result', {message: {toolCallId: '1', content: [{text}]}})
-    for (const name of ['cua_run_code', 'run_code', 'write', 'edit', 'apply_patch', 'bash', 'mcp__x__call_tool'])
-      assert.equal(await check(name), 'deny', name)
-    assert.equal(await check('writing_editor'), 'allow')
-    assert.equal(await check('read'), 'allow')
-    assert.equal(await check('cua_run_code', {id: 'b'}), 'allow')
-    event('turn/end', {})
-    assert.equal(await check('cua_run_code'), 'allow')
+test('写作失败后终端和其他插件工具仍交还宿主执行',async()=>{
+  const {hooks,tools,service}=load(),agent={session:{id:'s'}}
+  service.route=async()=>{throw Error('保存未确认')}
+  const failed=await tools[0].execute({action:'save',name:'a.md'},{agent})
+  assert.equal(JSON.parse(failed).success,false)
+  for(const name of ['run_code','pwsh','bash','write','edit','apply_patch','mcp__other__call_tool']){
+    let count=0
+    const exec={name,agent,arguments:{}}
+    for(const handler of hooks.get('tools/pre-execute')??[])assert.equal(await handler(exec,async()=>true),true)
+    await hooks.get('tools/execute')[0](exec,async()=>{count++})
+    assert.equal(count,1,name)
   }
-  event('tool/call', {name: 'writing_editor', callId: 'error'})
-  event('tool/result', {message: {toolCallId: 'error', isError: true, content: [{text: '{"success":true}'}]}})
-  assert.equal(await check('cua_run_code'), 'deny', '宿主标记 isError 时即使文本看似成功也视为失败')
-  event('turn/end', {})
-  assert.equal(await check('cua_run_code'), 'allow')
-  event('tool/call', {name:'writing_editor',callId:'background-reveal'})
-  event('tool/result', {message:{toolCallId:'background-reveal',content:[{text:JSON.stringify({
-    success:false,displayFailed:true,displayOnly:true,saved:true
-  })}]}})
-  assert.equal(await check('edit'),'allow','已保存文稿仅缺少展示不阻止同轮原生改稿')
-  event('tool/call', {name: 'writing_editor', callId: 'ok'})
-  event('tool/result', {message: {toolCallId: 'ok', content: [{text: '{"success":true}'}]}})
-  assert.equal(await check('cua_run_code'), 'allow')
-  event('tool/result', {message: {toolCallId: 'unrelated', content: [{text: '{"success":false}'}]}})
-  assert.equal(await check('cua_run_code'), 'allow')
-  event('tool/call', {name: 'writing_editor', callId: 'late'})
-  event('tool/result', {message: {toolCallId: 'late', content: [{text: '{"success":false}'}]}})
-  assert.equal(await check('cua_run_code'), 'deny')
-  event('turn/start', {})
-  assert.equal(await check('cua_run_code'), 'allow')
 })
 
 function setup(){
@@ -182,14 +153,14 @@ test('会话目录和文件目录在解析文件前拒绝无效的 RC1 工作区
   }
 })
 
-test('原生工具先准备会话文稿，远端调用沿用宿主执行结果',async()=>{
+test('远端原生操作不恢复本地文稿，沿用宿主执行结果',async()=>{
   const {service,hooks,session}=setup()
   const calls=[]
   service.prepareNative=sid=>calls.push(sid)
   const exec={agent:{session},name:'read',host:{id:'remote'},arguments:{file_path:'a.md'}}
   const result={value:'remote'}
   assert.equal(await hooks.get('tools/execute')[0](exec,async()=>{calls.push('next');return result}),result)
-  assert.deepEqual(calls,[session.id,'next'])
+  assert.deepEqual(calls,['next'])
 })
 
 test('无页面创建、查询、另存、重发与关闭不需要客户端接单',async()=>{
@@ -399,7 +370,7 @@ test('接近 1 MiB 的手稿订阅释放后无后台轮询，恢复记录只在�
     bytes:control.stats.writes.reduce((n,w)=>n+Buffer.byteLength(w.text),0),heapDelta:process.memoryUsage().heapUsed-heap}))
 })
 
-test('W1 同名双引用按目录区分参考与修改，交换前台稿和引用顺序不改变原生写权限',async t=>{
+test('W1 同名双引用交换前台稿和引用顺序，原生编辑只改请求路径',async t=>{
   const line='同一句。'
   for(const [source,target,title] of [
     ['散文','投稿','春天'],['散文，初稿','投稿','春天'],['散文','投稿，终稿','春天'],
@@ -428,15 +399,25 @@ test('W1 同名双引用按目录区分参考与修改，交换前台稿和引�
       })
     }
     for(const path of paths)await invoke('read',path)
-    await assert.rejects(invoke('edit',paths[0]),/参考稿/)
-    assert.equal(state.active_document_id,docs[1].documentId)
-    assert.equal(state.path,paths[1])
+    assert.equal(state.active_document_id,docs[focus].documentId)
+    assert.equal(state.path,paths[focus])
+    assert.deepEqual(state.references.map(q=>q.id),order.map(i=>docs[i].documentId))
     await invoke('edit',paths[1])
+    assert.deepEqual(paths.map(path=>disk(path)),[line+'\n尾段0','修改。\n尾段1'])
+    const after=await run('state')
+    assert.equal(after.active_document_id,docs[focus].documentId)
+    assert.deepEqual(after.references,state.references)
+    await assert.rejects(service.guard('s',['/work/'+paths[1]]),/重新选择原文/)
+    await service.guard('s',['/work/'+paths[0]])
+    const selected={document_id:docs[1].documentId}
+    assert.equal((await run('undo',selected)).success,true)
+    assert.deepEqual(paths.map(path=>disk(path)),[line+'\n尾段0',line+'\n尾段1'])
+    assert.equal((await run('redo',selected)).success,true)
     assert.deepEqual(paths.map(path=>disk(path)),[line+'\n尾段0','修改。\n尾段1'])
   }
 })
 
-test('W1 多文件补丁同时包含目标稿和参考稿时整体拒绝派发，两份文件都不改变',async t=>{
+test('W1 多文件补丁缺少任一读取版本时整体拒绝，读齐后按路径派发',async t=>{
   const {service,hooks,control,rpc,session}=setup()
   t.after(()=>service.dispose())
   const paths=['散文/春天.md','投稿/春天.md']
@@ -450,9 +431,158 @@ test('W1 多文件补丁同时包含目标稿和参考稿时整体拒绝派发�
   const input='*** Begin Patch\n*** Update File: 投稿/春天.md\n@@\n-尾段\n+改\n*** Update File: 散文/春天.md\n@@\n-尾段\n+改\n*** End Patch'
   const exec={agent:{session},name:'apply_patch',arguments:{input},token:Symbol()}
   let dispatched=0
-  await assert.rejects(hooks.get('tools/execute')[0](exec,async()=>{dispatched++;return {isError:false}}),/参考稿/)
+  const execute=hooks.get('tools/execute')[0]
+  const observe=(path,call,version)=>hooks.get('fs/observed')[0]('/work/'+path,{kind:'present',version},call)
+  const read=async path=>{
+    const call={agent:{session},name:'read',arguments:{file_path:path},token:Symbol()}
+    await execute(call,async()=>{
+      observe(path,call,control.files.get('/work/'+path).version)
+      return {isError:false}
+    })
+  }
+  await read(paths[1])
+  await assert.rejects(execute(exec,async()=>{dispatched++;return {isError:false}}),/reread/)
   assert.equal(dispatched,0)
   assert.equal(control.stats.writes.length,0)
   assert.deepEqual(paths.map(path=>control.files.get('/work/'+path).text),['同一句。\n尾段','同一句。\n尾段'])
+  await read(paths[0])
+  const retry={...exec,token:Symbol()}
+  await execute(retry,async()=>{
+    dispatched++
+    for(const path of paths)observe(path,retry,control.put('/work/'+path,'同一句。\n改'))
+    return {isError:false}
+  })
+  assert.equal(dispatched,1)
+  for(const [i,path] of paths.entries()){
+    assert.equal(control.files.get('/work/'+path).text,'同一句。\n改')
+    assert.equal((await rpc('snapshot',{documentId:docs[i].documentId})).state.text,'同一句。\n改')
+  }
   service.turn('s',false)
+})
+
+test('重启后旧版首稿丢失不影响独立终端命令和乙稿原生读写，原路径仍需核对',async t=>{
+  const {service,ctx,run,control,rpc,session}=setup()
+  await run('create',{path:'a.md',text:'甲'})
+  control.put('/work/b.md','乙')
+  await rpc('openDocument',{path:'b.md'})
+  await service.dispose()
+  control.files.delete('/work/a.md')
+  const host=load({fs:ctx.fs,workspaceFiles:ctx.workspaceFiles,workingDirectory:ctx.workingDirectory,table:ctx.table})
+  t.after(()=>host.service.dispose())
+  const execute=nativeFile(host,control,session)
+  for(const name of ['pwsh','bash'])assert.equal((await execute(name,{command:'echo hello'})).value,'ran')
+  assert.equal((await execute('read',{file_path:'b.md'})).value,'ran')
+  await assert.rejects(execute('read',{file_path:'a.md'}),/无法恢复/)
+  assert.equal((await execute('edit',{file_path:'b.md'})).value,'ran')
+  assert.equal(control.files.get('/work/b.md').text,'新乙')
+  const route=args=>host.service.route('s',args,{tool:true})
+  const reopened=await route({action:'open',path:'b.md'})
+  assert.equal(reopened.path,'b.md')
+  assert.equal(reopened.visible,false)
+  const created=await route({action:'create',path:'c.md',text:'丙',separate:true})
+  assert.equal(created.saved,true)
+  assert.equal(created.visible,false)
+  assert.equal(control.files.get('/work/c.md').text,'丙')
+  assert.equal(control.files.has('/work/a.md'),false)
+})
+
+test('重启后改名稿已关闭且无活动窗口，旧路径仍不能写入',async t=>{
+  const {service,ctx,control,rpc,session,table}=setup()
+  control.put('/work/新.md','正文')
+  await rpc('openDocument',{path:'新.md'})
+  await service.dispose()
+  const [record,row]=[...table].find(([,v])=>v.path==='新.md')
+  table.set(record,{...row,hidden:true,previous:'旧.md'})
+  const host=load({fs:ctx.fs,workspaceFiles:ctx.workspaceFiles,workingDirectory:ctx.workingDirectory,table})
+  t.after(()=>host.service.dispose())
+  assert.equal(host.service.active.size,0)
+  const exec={name:'write',agent:{session},arguments:{file_path:'旧.md',content:'迟到'},token:Symbol()}
+  await assert.rejects(host.hooks.get('tools/execute')[0](exec,async()=>assert.fail('old path')),/文件名已变化/)
+  assert.equal(control.files.has('/work/旧.md'),false)
+  assert.equal(control.files.get('/work/新.md').text,'正文')
+})
+
+test('改名落盘后回执中断，重启直接编辑新路径仍先恢复并核对读取版本',async t=>{
+  const {service,ctx,control,rpc,session,table}=setup()
+  ctx.fs.deleteFile=async file=>{control.files.delete(file)}
+  control.put('/work/旧.md','原稿')
+  const {documentId,revision}=await rpc('openDocument',{path:'旧.md'})
+  const put=table.put
+  table.put=async(k,v)=>{if(!v.pending)throw Error('interrupted');return put(k,v)}
+  await assert.rejects(rpc('rename',{documentId,revision,name:'新'}),/恢复记录/)
+  table.put=put
+  await service.dispose()
+  const host=load({fs:ctx.fs,workspaceFiles:ctx.workspaceFiles,workingDirectory:ctx.workingDirectory,table})
+  t.after(()=>host.service.dispose())
+  const exec={name:'edit',agent:{session},arguments:{file_path:'新.md'},token:Symbol()}
+  assert.equal(host.service.active.size,0)
+  await assert.rejects(host.hooks.get('tools/execute')[0](exec,async()=>assert.fail('missing read')),/reread/)
+  const restored=await host.service.request({sessionId:'s',action:'snapshot',documentId})
+  assert.equal(restored.state.path,'新.md')
+  assert.equal(control.files.get('/work/新.md').text,'原稿')
+  assert.equal(control.files.has('/work/旧.md'),false)
+})
+
+test('重启后没有活动窗口，原生写入不能占用未落盘稿件的首次保存路径',async t=>{
+  const {service,ctx,control,rpc,session,run}=setup()
+  await run('create',{path:'甲.md',text:'甲'})
+  await rpc('newDraft',{name:'乙',extension:'.md'})
+  await service.dispose()
+  const host=load({fs:ctx.fs,workspaceFiles:ctx.workspaceFiles,workingDirectory:ctx.workingDirectory,table:ctx.table})
+  t.after(()=>host.service.dispose())
+  const write=file_path=>host.hooks.get('tools/execute')[0]({name:'write',agent:{session},arguments:{file_path,content:'内容'},token:Symbol()},async()=>({value:'ran'}))
+  assert.equal(host.service.active.size,0)
+  await assert.rejects(write('乙.md'),/保存状态/)
+  assert.equal(control.files.has('/work/乙.md'),false)
+  assert.equal((await write('其他文件.md')).value,'ran')
+  assert.equal(control.files.get('/work/甲.md').text,'甲')
+})
+
+function nativeFile(host,control,session){
+  return (name,args)=>{
+    const exec={name,agent:{session},arguments:args,token:Symbol()}
+    return host.hooks.get('tools/execute')[0](exec,async()=>{
+      if(['a.md','b.md'].includes(args.file_path)){
+        const file='/work/'+args.file_path
+        const version=name==='edit'?control.put(file,'新乙'):control.files.get(file).version
+        host.hooks.get('fs/observed')[0](file,{kind:'present',version},exec)
+      }
+      return {value:'ran'}
+    })
+  }
+}
+
+test('重启后原生编辑已关闭的乙稿必须先读版本，重读后可以继续',async t=>{
+  const {service,ctx,control,rpc,session,run}=setup()
+  await run('create',{path:'a.md',text:'甲'})
+  control.put('/work/b.md','乙')
+  const {documentId,revision}=await rpc('openDocument',{path:'b.md'})
+  await rpc('hide',{documentId,revision})
+  assert.equal((await rpc('directory')).documents.find(d=>d.id===documentId).hidden,true)
+  await service.dispose()
+  const host=load({fs:ctx.fs,workspaceFiles:ctx.workspaceFiles,workingDirectory:ctx.workingDirectory,table:ctx.table})
+  t.after(()=>host.service.dispose())
+  const execute=nativeFile(host,control,session)
+  const args={file_path:'b.md'}
+  await assert.rejects(execute('edit',args),/reread/)
+  assert.equal(control.files.get('/work/b.md').text,'乙')
+  await execute('read',args)
+  assert.equal((await execute('edit',args)).value,'ran')
+  assert.equal(control.files.get('/work/b.md').text,'新乙')
+  assert.equal(control.files.get('/work/a.md').text,'甲')
+})
+
+for(const order of [['a.md','b.md'],['b.md','a.md']])test('重启后分别读取甲乙不影响另一稿版本 '+order.join(','),async t=>{
+  const {service,ctx,control,rpc,session,run}=setup()
+  await run('create',{path:'a.md',text:'甲'})
+  control.put('/work/b.md','乙')
+  await rpc('openDocument',{path:'b.md'})
+  await service.dispose()
+  const host=load({fs:ctx.fs,workspaceFiles:ctx.workspaceFiles,workingDirectory:ctx.workingDirectory,table:ctx.table})
+  t.after(()=>host.service.dispose())
+  const execute=nativeFile(host,control,session)
+  for(const file_path of order)await execute('read',{file_path})
+  assert.equal((await execute('edit',{file_path:'b.md'})).value,'ran')
+  assert.equal(control.files.get('/work/b.md').text,'新乙')
+  assert.equal(control.files.get('/work/a.md').text,'甲')
 })

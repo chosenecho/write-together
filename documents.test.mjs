@@ -263,7 +263,7 @@ test('重命名保留全部字节与身份，源被占用时保留两份，禁�
   await assert.rejects(rpc('rename',{documentId,revision,name:'again'}),/核对/)
 })
 
-test('即时与排队消息按请求身份冻结目标，提醒不改变选择，参考稿无写权限',async t=>{
+test('即时与排队消息按请求身份冻结默认稿，提醒不改变选择，引用不限制路径',async t=>{
   const {service,open,rpc}=setup(t)
   const a=await open('A/story.md'),b=await open('B/story.md')
   const submit=(rpcId,targetId)=>rpc('submitted',{rpcId,targetId})
@@ -277,13 +277,14 @@ test('即时与排队消息按请求身份冻结目标，提醒不改变选择�
   assert.equal((await state()).path,'A/story.md')
   assert.equal((await state()).references[0].id,b.documentId)
   await service.guard('s',['/work/A/story.md'])
-  await assert.rejects(service.guard('s',['/work/B/story.md']),/参考稿/)
+  await service.guard('s',['/work/B/story.md'])
   service.turn('s',false)
   say('m2','润色当前稿')
   service.turn('s',true)
   assert.equal((await state()).path,'B/story.md')
   say('m1','附加其他目标')
-  await assert.rejects(service.guard('s',['/work/A/story.md']),/多条/)
+  assert.equal((await state()).active_document_id,null)
+  await service.guard('s',['/work/A/story.md'])
 })
 
 test('AI 原位填写主动保存的空稿，先输入再清空仍拒绝迟到起稿，重发只写一次',async t=>{
@@ -349,7 +350,7 @@ test('改名后恢复记录提交中断，重启核对目标内容和源缺失�
 })
 
 for(const [name,request,separate] of [
-  ['另写新稿时，书名号中的新文件名不应触发改稿目标澄清','另写一篇《乙.md》并保存。',true],
+  ['已有正文时明确另建','另写一篇《乙.md》并保存。',true],
   ['原稿禁改后再写一篇','原稿不要改，再写一篇《乙.md》并保存。',false],
   ['点名禁改后另写一篇','不要改《甲》，另写一篇《乙.md》并保存。',false],
 ])test(name,async t=>{
@@ -368,31 +369,44 @@ for(const [name,request,separate] of [
 for(const request of ['原稿不要改，不要另写新稿','只讨论，原稿不要改，另写一篇合适吗','不要改《甲》',
   '不要改《甲》，另写一篇也不要。','不要改《甲》，另写一篇也不需要。','原稿不要改，再写一篇吗？',
   '原稿不要改，再写一篇，算了。'])
-test('未获另写授权时工具参数不能绕过只读 '+request,async t=>{
+test('固定 separate=true 执行另建，聊天措辞不改变结果 '+request,async t=>{
   const {rpc,service,control,open}=setup(t)
   control.put('/work/甲.md','原甲')
   const {documentId}=await open('甲.md')
   await rpc('submitted',{rpcId:'no-create',targetId:documentId})
   service.turn('s',true)
   service.message('s',{source:{rpcId:'no-create'},content:[{text:request}]})
-  await assert.rejects(service.route('s',{action:'create',path:'乙.md',text:'新乙',separate:true},{tool:true}),/确认文稿/)
-  assert.equal(control.files.has('/work/乙.md'),false)
+  const result=await service.route('s',{action:'create',path:'乙.md',text:'新乙',separate:true},{tool:true})
+  assert.notEqual(result.document_id,documentId)
+  assert.equal(control.files.get('/work/乙.md').text,'新乙')
   assert.equal(control.files.get('/work/甲.md').text,'原甲')
 })
 
-test('真实模型曾误传 separate，普通委托仍沿用用户命名 TXT 空稿',async t=>{
+for(const request of ['帮我写一封给家人的短信','再写一篇，另起新稿','Only discuss this draft.'])
+for(const separate of [false,true])
+test('命名 TXT 空稿 separate='+separate+' '+request,async t=>{
   const {rpc,service,control}=setup(t)
   const {documentId,revision}=await rpc('newDraft',{name:'家书',extension:'.txt'})
   await rpc('submitted',{rpcId:'letter',targetId:documentId,pristine:true,sentRevision:revision})
   service.turn('s',true)
-  service.message('s',{source:{rpcId:'letter'},content:[{text:'帮我写一封给家人的短信'}]})
-  const result=await service.route('s',{action:'create',path:'给家人的短信.md',text:'明天见',separate:true},{tool:true})
-  assert.equal(result.document_id,documentId)
-  assert.equal(control.files.get('/work/家书.txt').text,'明天见')
-  assert.equal(control.files.has('/work/给家人的短信.md'),false)
+  service.message('s',{source:{rpcId:'letter'},content:[{text:request}]})
+  const result=await service.route('s',{action:'create',path:'给家人的短信.md',text:'明天见',separate},{tool:true})
+  if(separate){
+    assert.ok(result.document_id && result.document_id!==documentId)
+    assert.equal(control.files.get('/work/给家人的短信.md').text,'明天见')
+    assert.equal(control.files.has('/work/家书.txt'),false)
+    const original=await rpc('snapshot',{documentId})
+    assert.equal(original.state.text,'')
+    assert.equal(original.revision,revision)
+  }else{
+    assert.equal(result.document_id,documentId)
+    assert.equal(control.files.get('/work/家书.txt').text,'明天见')
+    assert.equal(control.files.has('/work/给家人的短信.md'),false)
+  }
+  assert.equal(control.stats.writes.length,1)
 })
 
-test('同名稿先澄清，新消息点名路径优先于当前稿，下一条仍跟随焦点',async t=>{
+test('同名稿按 ID 查询非当前稿，聊天点名路径不改变发送默认稿',async t=>{
   const {service,open,rpc}=setup(t)
   const a=await open('A/story.md'),b=await open('B/story.md')
   const ask=async(rpcId,text)=>{
@@ -402,202 +416,205 @@ test('同名稿先澄清，新消息点名路径优先于当前稿，下一条�
     return service.route('s',{action:'state'},{tool:true})
   }
   const state=await ask('msg','修改《story》的末尾')
-  assert.equal(state.requires_clarification,true)
-  assert.equal(state.active_document_id,null)
+  assert.equal(state.active_document_id,a.documentId)
+  assert.equal(state.path,'A/story.md')
+  assert.ok(!state.requires_clarification)
   assert.ok(!('explicit_document_id' in state))
-  await assert.rejects(service.route('s',{action:'undo',document_id:a.documentId},{tool:true}),/确认/)
-  for(const folder of ['A','B'])await assert.rejects(service.guard('s',['/work/'+folder+'/story.md']))
+  await assert.rejects(service.route('s',{action:'undo',document_id:'unknown'},{tool:true}),/确认/)
   service.turn('s',false)
   const confirmed=await ask('confirm','确认只改 B/story.md')
-  assert.equal(confirmed.active_document_id,b.documentId)
-  assert.equal(confirmed.path,'B/story.md')
-  await assert.rejects(service.guard('s',['/work/A/story.md']),/明确目标/)
+  assert.equal(confirmed.active_document_id,a.documentId)
+  assert.equal(confirmed.path,'A/story.md')
+  const selected=await service.route('s',{action:'state',document_id:b.documentId},{tool:true})
+  assert.equal(selected.path,'B/story.md')
+  assert.equal(selected.active_document_id,a.documentId)
+  await service.guard('s',['/work/A/story.md'])
   await service.guard('s',['/work/B/story.md'])
   service.turn('s',false)
   assert.equal((await ask('next','润色当前稿')).path,'A/story.md')
 })
 
-// Synthetic titles and permissions belong only to this fixture.
-for(const [request,mask,quoteIndex] of [
-  ['比较《父亲》和《母亲》修改过但又删掉的段落','00'],
-  ['请比较《父亲》和《母亲》添加了然而又删除的段落','00'],
-  ['比较两稿，但《母亲》里新添加的两句也要谈谈。','00'],
-  ['对比《父亲》和《母亲》，还有《母亲》改写过的开头。只修改《父亲》。','10'],
-  ['对比《父亲》和《母亲》，再删掉《母亲》的结尾。','01'],
-  ['比较《父亲》和《母亲》但只修改《父亲》的结尾','10'],
-  ['只润色《父亲》但《母亲》不要改','10'],
-  ['《母亲》不要改但《父亲》请润色一下','10'],
-  ['只润色《母亲》但是《父亲》不要改','01'],
-  ['《父亲》不要改但是只修改《母亲》','01'],
-  ['比较《父亲》和《母亲》但只润色《母亲》','01'],
-  ['只改《父亲》但不要在《母亲》末尾添加或插入内容','10'],
-  ['对比《母亲》和《父亲》但是《母亲》不要改','00'],
-  ['《母亲》仅供参考但请改《父亲》','10'],
-  ['比较《父亲》和《母亲》，不要在《母亲》末尾添加或插入内容','00'],
-  ['不要在《母亲》正文末尾添加内容，只润色《父亲》','10'],
-  ['不要修改或重写《母亲》，只改《父亲》','10'],
-  ['《母亲》的正文不要改，改一下《父亲》的开头','10'],
-  ['不要在《父亲》和《母亲》结尾添加或者插入一句。','00'],
-  ['《父亲》的开头不要改或删掉，润色《母亲》。','01'],
-  ['不要修改这段或添加内容','00',1],
-  ['不要修改这段或添加内容，只润色《母亲》。','01',0],
-  ['比较《母亲》和《父亲》，不要添加或插入内容。','00'],
-  ['请给《父亲》添加标题，不要在《母亲》的正文末尾添加或插入。','10'],
-  ['不要修改《母亲》只润色《父亲》','10'],
-  ['别改《父亲》只改《母亲》','01'],
-  ['请给《母亲》添加标题，不要在《父亲》里添加标题。','01'],
-  ['不要在《母亲》末尾添加或插入内容，改写《父亲》。','10'],
-  ['比较《父亲》和《母亲》，不要在《母亲》末尾添加内容','00'],
-  ['比较《父亲》和《母亲》，在《母亲》末尾添加内容','01'],
-  ['先不要在《母亲》末尾添加内容，只改《父亲》','10'],
-  ['请只改《父亲》，别往《母亲》里插入新段落。','10'],
-  ['不要把《父亲》的段落改成“另一种写法”，只润色《母亲》。','01'],
-  ['不要在稿件末尾追加文字。','00'],
-  ['比较《父亲》和《母亲》，不要向《父亲》里写入“更新”。','00'],
-  ['不要给《母亲》添加标题，改一下《父亲》的结尾。','10'],
-  ['不要对《父亲》进行修改，润色《母亲》。','01'],
-  ['请给《母亲》添加标题。','01'],
-  ['请在《父亲》和《母亲》结尾都添加一行。','11'],
-  ['比较《父亲》和《母亲》修改后添加到结尾的段落','00'],
-  ['《母亲》比较长，请删掉最后一段','01'],
-  ['《母亲》比较长了，请删掉最后一段','01'],
-  ['《母亲》的结尾比较长，请删掉最后一段','01'],
-  ['《母亲》第一段不要改，只修改它的第二段','00'],
-  ['《母亲》的开头不要改，请润色结尾','00'],
-  ['母亲.md 的开头不要改，请润色结尾','00'],
-  ['“母亲”的开头不要改，请润色结尾','00'],
-  ['《母亲》的开头不要改，请润色《父亲》的结尾','10'],
-  ['我觉得《母亲》的结尾比较长，请删掉最后一段','01'],
-  ['我认为《母亲》比较长，请删掉最后一段','01'],
-  ['母亲.md 比较长，请删掉最后一段','01'],
-  ['我觉得“母亲”的结尾比较长，请删掉最后一段','01'],
-  ['「母亲」的结尾比较长，请润色一下','01'],
-  ['"母亲"比较长，请删掉最后一段','01'],
-  ['比较父亲.md 和母亲.md，然后删掉最后一段','00'],
-  ['我觉得“母亲”的结尾比较长，请只修改父亲.md','10'],
-  ['刚才重读时发现《母亲》第三段比较平淡，可以润色一下吗','01'],
-  ['先比较《父亲》和《母亲》，然后删掉最后一段','00'],
-  ['我认为《母亲》比较长，只修改《父亲》','10'],
-  ['参考《父亲》的语气，《母亲》第二段比较拗口了。请润色一下','01'],
-  ['《母亲》的结尾比较长，请只改《父亲》的结尾','10'],
-  ['《母亲》的结尾比较长，只给修改建议','00'],
-  ['《母亲》的结尾和《父亲》的开头作比较，列出修改建议','00'],
-  ['《母亲》的结尾比较《父亲》新添加的段落','00'],
-  ['参考《父亲》，《母亲》比较长，请删掉最后一段','01'],
-  ['《母亲》比较长，先比较《父亲》和《母亲》','00'],
-  ['请把《母亲》里比较长的段落删掉','01'],
-  ['把《母亲》里比较绕的两句改写一下。','01'],
-  ['《母亲》中比较长的一段请润色一下。','01'],
-  ['请比较《父亲》和《母亲》编辑后追加在末尾的内容。','00'],
-  ['请把《父亲》和《母亲》作比较，列出修改建议。','00'],
-  ['请帮忙比较《母亲》和《父亲》改写后添加到前言的段落再修改《母亲》的结尾。','01'],
-  ['请先比较两稿后润色《父亲》。','10'],
-  ['比较《父亲》和《母亲》最后改动的段落','00'],
-  ['比较《父亲》和《母亲》后删掉《母亲》的最后一段','01'],
-  ['请对比《父亲》和《母亲》最后改了哪些地方。','00'],
-  ['请比较《父亲》和《母亲》删掉后重写过的段落。','00'],
-  ['比较《父亲》和《母亲》后替换《父亲》的第二段。','10'],
-  ['对比《父亲》和《母亲》后追加一段到《母亲》。','01'],
-  ['比较《父亲》和《母亲》最后改动的段落后只润色《母亲》。','01'],
-  ['比较《父亲》和《母亲》后请帮我在《父亲》末尾写入“再见”。','10'],
-  ['请帮忙比较《父亲》和《母亲》新添加的段落','00'],
-  ['有空的话请帮我对比《母亲》和《父亲》修改后的结尾。','00'],
-  ['能不能比较一下《父亲》和《母亲》各自新添加的段落？','00'],
-  ['Please compare 《母亲》 and 《父亲》 after my edits.','00'],
-  ['能不能帮忙比较《父亲》和《母亲》后只修改《母亲》的开头？','01'],
-  ['请帮忙比较《父亲》和《母亲》，只在《父亲》末尾添加“对比两稿”。','10'],
-  ['我想听修改建议请帮忙比较《母亲》和《父亲》','00'],
-  ['把《母亲》的标题改得比较短。','01'],
-  ['先改《母亲》再比较《父亲》和《母亲》新增的段落','01'],
-  ['比较《父亲》和《母亲》修改后添加的段落。','00'],
-  ['比较《父亲》和《母亲》新添加的段落','00'],
-  ['请对比《母亲》与《父亲》的改动。','00'],
-  ['先比较《父亲》和《母亲》，只改《母亲》','01'],
-  ['请比较《母亲》和《父亲》后润色《父亲》','10'],
-  ['比较《母亲》和《父亲》，然后在《母亲》添加“晚安”','01'],
-  ['对比《父亲》与《母亲》并给修改建议','00'],
-  ['先改《母亲》，再比较《父亲》和《母亲》','01'],
-  ['比较《父亲》和《母亲》修改后的结尾。','00'],
-  ['在《母亲》添加“比较两篇新添加的段落”。','01'],
-  ['修改《母亲》，让标题比较短。','01'],
-  ['请比较《母亲》和《父亲》，再把“晚安”写入《父亲》。','10'],
-  ['不要修改。只给修改建议。','00'],
-  ['只改《母亲》，《父亲》这篇不要改。','01'],
-  ['参考《父亲》，在《母亲》末尾插入“晚安”','01'],
-  ['别动原稿。请给几条改进建议。','00'],
-  ['只给《母亲》提修改意见，别改。','00'],
-  ['《父亲》这篇先不改，只润色《母亲》。','01'],
-  ['只提修改建议。','00'],
-  ['请改《母亲》，不要修改《父亲》。','01'],
-  ['只修改《母亲》开头，参考《父亲》','01'],
-  ['在《母亲》里插入“不要修改《父亲》”。','01'],
-  ['给《母亲》写修改建议，不要改稿。','00'],
-  ['把《母亲》改成“只给建议”。','01'],
-  ['以《父亲》为例，在《母亲》中写入“晚安”。','01'],
-  ['《父亲》不要改，修改《母亲》','01'],
-  ['请比较两稿并给修改建议','00'],
-  ['改写《父亲》的结尾，顺手给《母亲》提两条建议','10'],
-  ['修改《母亲》的第三段，《父亲》仅作示例。','01'],
-  ['只讨论《母亲》，不改稿。','00'],
-  ['给《母亲》提两条建议，《父亲》请润色一下。','10'],
-  ['《父亲》这篇不要改，只润色《母亲》。','01'],
-  ['给《母亲》写两条修改建议。','00'],
-  ['仅给《母亲》建议，原文别动。','00'],
-  ['先说说《父亲》怎么改，改写《母亲》的开头。','01'],
-  ['请把修改建议写入《母亲》，《父亲》作为参考。','01'],
-  ['参考《父亲》，请在《母亲》插入“修改意见”。','01'],
-  ['《父亲》不要动，给《母亲》提修改意见。','00'],
-  ['请修改《母亲》的标题，再对《父亲》提一些改进建议。','01'],
-  ['《父亲》只提建议，《母亲》只改标题。','01'],
-  ['修改《父亲》和《母亲》，并解释修改建议。','11'],
-  ['仅给修改建议，不要改文稿。','00'],
-  ['只讨论', '00'],['仅讨论《父亲》怎么改','00'],['不要改稿','00'],
-  ['不改这段','00'],['不改这段','00',1],['请不要修改这句话','00',0],
-  ['参考《父亲》，不要修改这段','00',1],['仅参考《父亲》，不改这段','00',1],
-  ['这句话别改','00',1],['别润色选中片段','00',1],
-  ['这段不需要改写','00',1],['请不要对这句话进行修改','00',1],
-  ['不要把这段改成“新内容”','00',1],['请勿修改这段','00',1],
-  ['不动正文，怎么改更好？','00',1],['正文不动，只改《母亲》的标题','01'],
-  ['不动正文，标题怎么改？','00'],['不改这段，只说怎么改','00',1],
-  ['参考《父亲》的标题，不动正文，润色这段','00',1],
-  ['只改《母亲》的标题，不动正文，参考《父亲》的标题','01'],
-  ['参考《父亲》只改《母亲》的标题，不动正文','01',0],
-  ['只改《母亲》的标题，不要改这句话','01',0],
-  ['不要修改这句话，只改《父亲》的标题','10',1],
-  ['别改《父亲》，只润色《母亲》','01'],
-  ['只改《母亲》，不要修改这段','01',0],
-  ['只改《母亲》，不要修改这段','01',1],
-  ['只改《母亲》的标题，不动正文','01',0],
-  ['不要修改正文，只改《母亲》的标题','01'],
-  ['不动正文','00'],['修改这句话','01',1],['这段请改一下','01',1],
-  ['不要修改这段，润色当前稿','10',1],
-  ['先聊聊，不动正文。','00'],['仅讨论','00'],['先聊聊不动正文','00'],
-  ['参考《父亲》修改《母亲》','01'],['以《父亲》为例只改《母亲》','01'],
-  ['《父亲》仅供参考请只改《母亲》','01'],['只改《母亲》；《父亲》仅供参考','01'],
-  ['只改《母亲》，以《父亲》的开头为例。','01'],
-  ['《母亲》的第二段只作参考，润色《父亲》。','10'],
-  ['以《母亲》为例, 请修改《父亲》','10'],
-  ['参考《父亲》的语气，《母亲》请润色一下','01'],
-  ['只改《母亲》','01'],['比较《父亲》和《母亲》','00'],
-  ['润色当前稿','10'],['《父亲》和《母亲》都改','11'],
-  ['修改《父亲》，再润色《母亲》','11'],
-  ['只改《母亲》，不动《父亲》','01'],
-  ['只改《母亲》以《父亲》的第一段为例','01'],
-  ['《父亲》的结尾，仅供参考。只改《母亲》','01'],
-  ['只改《母亲》，把“仅讨论，修改《父亲》”写入末尾','01'],
-  ['  > 仅讨论，只改《父亲》\n只改《母亲》','01'],
-  ['以这段为例，润色当前稿','10',1],
-  ['以这段为例','00',1],
-  ['《母亲》仅供参考','00'],
-  ['以《父亲》中的一段话为例，只改《母亲》','01'],
-  ['《父亲》仅作参考，请修改《母亲》','01'],
-  ['以《父亲》为例，修改《母亲》的这段','01'],
-  ['《父亲》仅供参考，润色当前稿','00'],
-  ['这段仅供参考，请润色当前稿','00',0],
-  ['以《父亲》为例，修改这段','01',1],
-  ['参考《父亲》，修改这段','01',1],
-  ['> 仅讨论，只改《父亲》\n只改《母亲》','01'],
-  ['只改《母亲》，末尾加上“以《母亲》为例只改《父亲》”。','01']
+// 固定两次原生编辑。措辞只作为输入样本，第二列仅指定引用来源。
+for(const [request,quoteIndex] of [
+  ['比较《父亲》和《母亲》修改过但又删掉的段落'],
+  ['请比较《父亲》和《母亲》添加了然而又删除的段落'],
+  ['比较两稿，但《母亲》里新添加的两句也要谈谈。'],
+  ['对比《父亲》和《母亲》，还有《母亲》改写过的开头。只修改《父亲》。'],
+  ['对比《父亲》和《母亲》，再删掉《母亲》的结尾。'],
+  ['比较《父亲》和《母亲》但只修改《父亲》的结尾'],
+  ['只润色《父亲》但《母亲》不要改'],
+  ['《母亲》不要改但《父亲》请润色一下'],
+  ['只润色《母亲》但是《父亲》不要改'],
+  ['《父亲》不要改但是只修改《母亲》'],
+  ['比较《父亲》和《母亲》但只润色《母亲》'],
+  ['只改《父亲》但不要在《母亲》末尾添加或插入内容'],
+  ['对比《母亲》和《父亲》但是《母亲》不要改'],
+  ['《母亲》仅供参考但请改《父亲》'],
+  ['比较《父亲》和《母亲》，不要在《母亲》末尾添加或插入内容'],
+  ['不要在《母亲》正文末尾添加内容，只润色《父亲》'],
+  ['不要修改或重写《母亲》，只改《父亲》'],
+  ['《母亲》的正文不要改，改一下《父亲》的开头'],
+  ['不要在《父亲》和《母亲》结尾添加或者插入一句。'],
+  ['《父亲》的开头不要改或删掉，润色《母亲》。'],
+  ['不要修改这段或添加内容',1],
+  ['不要修改这段或添加内容，只润色《母亲》。',0],
+  ['比较《母亲》和《父亲》，不要添加或插入内容。'],
+  ['请给《父亲》添加标题，不要在《母亲》的正文末尾添加或插入。'],
+  ['不要修改《母亲》只润色《父亲》'],
+  ['别改《父亲》只改《母亲》'],
+  ['请给《母亲》添加标题，不要在《父亲》里添加标题。'],
+  ['不要在《母亲》末尾添加或插入内容，改写《父亲》。'],
+  ['比较《父亲》和《母亲》，不要在《母亲》末尾添加内容'],
+  ['比较《父亲》和《母亲》，在《母亲》末尾添加内容'],
+  ['先不要在《母亲》末尾添加内容，只改《父亲》'],
+  ['请只改《父亲》，别往《母亲》里插入新段落。'],
+  ['不要把《父亲》的段落改成“另一种写法”，只润色《母亲》。'],
+  ['不要在稿件末尾追加文字。'],
+  ['比较《父亲》和《母亲》，不要向《父亲》里写入“更新”。'],
+  ['不要给《母亲》添加标题，改一下《父亲》的结尾。'],
+  ['不要对《父亲》进行修改，润色《母亲》。'],
+  ['请给《母亲》添加标题。'],
+  ['请在《父亲》和《母亲》结尾都添加一行。'],
+  ['比较《父亲》和《母亲》修改后添加到结尾的段落'],
+  ['《母亲》比较长，请删掉最后一段'],
+  ['《母亲》比较长了，请删掉最后一段'],
+  ['《母亲》的结尾比较长，请删掉最后一段'],
+  ['《母亲》第一段不要改，只修改它的第二段'],
+  ['《母亲》的开头不要改，请润色结尾'],
+  ['母亲.md 的开头不要改，请润色结尾'],
+  ['“母亲”的开头不要改，请润色结尾'],
+  ['《母亲》的开头不要改，请润色《父亲》的结尾'],
+  ['我觉得《母亲》的结尾比较长，请删掉最后一段'],
+  ['我认为《母亲》比较长，请删掉最后一段'],
+  ['母亲.md 比较长，请删掉最后一段'],
+  ['我觉得“母亲”的结尾比较长，请删掉最后一段'],
+  ['「母亲」的结尾比较长，请润色一下'],
+  ['"母亲"比较长，请删掉最后一段'],
+  ['比较父亲.md 和母亲.md，然后删掉最后一段'],
+  ['我觉得“母亲”的结尾比较长，请只修改父亲.md'],
+  ['刚才重读时发现《母亲》第三段比较平淡，可以润色一下吗'],
+  ['先比较《父亲》和《母亲》，然后删掉最后一段'],
+  ['我认为《母亲》比较长，只修改《父亲》'],
+  ['参考《父亲》的语气，《母亲》第二段比较拗口了。请润色一下'],
+  ['《母亲》的结尾比较长，请只改《父亲》的结尾'],
+  ['《母亲》的结尾比较长，只给修改建议'],
+  ['《母亲》的结尾和《父亲》的开头作比较，列出修改建议'],
+  ['《母亲》的结尾比较《父亲》新添加的段落'],
+  ['参考《父亲》，《母亲》比较长，请删掉最后一段'],
+  ['《母亲》比较长，先比较《父亲》和《母亲》'],
+  ['请把《母亲》里比较长的段落删掉'],
+  ['把《母亲》里比较绕的两句改写一下。'],
+  ['《母亲》中比较长的一段请润色一下。'],
+  ['请比较《父亲》和《母亲》编辑后追加在末尾的内容。'],
+  ['请把《父亲》和《母亲》作比较，列出修改建议。'],
+  ['请帮忙比较《母亲》和《父亲》改写后添加到前言的段落再修改《母亲》的结尾。'],
+  ['请先比较两稿后润色《父亲》。'],
+  ['比较《父亲》和《母亲》最后改动的段落'],
+  ['比较《父亲》和《母亲》后删掉《母亲》的最后一段'],
+  ['请对比《父亲》和《母亲》最后改了哪些地方。'],
+  ['请比较《父亲》和《母亲》删掉后重写过的段落。'],
+  ['比较《父亲》和《母亲》后替换《父亲》的第二段。'],
+  ['对比《父亲》和《母亲》后追加一段到《母亲》。'],
+  ['比较《父亲》和《母亲》最后改动的段落后只润色《母亲》。'],
+  ['比较《父亲》和《母亲》后请帮我在《父亲》末尾写入“再见”。'],
+  ['请帮忙比较《父亲》和《母亲》新添加的段落'],
+  ['有空的话请帮我对比《母亲》和《父亲》修改后的结尾。'],
+  ['能不能比较一下《父亲》和《母亲》各自新添加的段落？'],
+  ['Please compare 《母亲》 and 《父亲》 after my edits.'],
+  ['能不能帮忙比较《父亲》和《母亲》后只修改《母亲》的开头？'],
+  ['请帮忙比较《父亲》和《母亲》，只在《父亲》末尾添加“对比两稿”。'],
+  ['我想听修改建议请帮忙比较《母亲》和《父亲》'],
+  ['把《母亲》的标题改得比较短。'],
+  ['先改《母亲》再比较《父亲》和《母亲》新增的段落'],
+  ['比较《父亲》和《母亲》修改后添加的段落。'],
+  ['比较《父亲》和《母亲》新添加的段落'],
+  ['请对比《母亲》与《父亲》的改动。'],
+  ['先比较《父亲》和《母亲》，只改《母亲》'],
+  ['请比较《母亲》和《父亲》后润色《父亲》'],
+  ['比较《母亲》和《父亲》，然后在《母亲》添加“晚安”'],
+  ['对比《父亲》与《母亲》并给修改建议'],
+  ['先改《母亲》，再比较《父亲》和《母亲》'],
+  ['比较《父亲》和《母亲》修改后的结尾。'],
+  ['在《母亲》添加“比较两篇新添加的段落”。'],
+  ['修改《母亲》，让标题比较短。'],
+  ['请比较《母亲》和《父亲》，再把“晚安”写入《父亲》。'],
+  ['不要修改。只给修改建议。'],
+  ['只改《母亲》，《父亲》这篇不要改。'],
+  ['参考《父亲》，在《母亲》末尾插入“晚安”'],
+  ['别动原稿。请给几条改进建议。'],
+  ['只给《母亲》提修改意见，别改。'],
+  ['《父亲》这篇先不改，只润色《母亲》。'],
+  ['只提修改建议。'],
+  ['请改《母亲》，不要修改《父亲》。'],
+  ['只修改《母亲》开头，参考《父亲》'],
+  ['在《母亲》里插入“不要修改《父亲》”。'],
+  ['给《母亲》写修改建议，不要改稿。'],
+  ['把《母亲》改成“只给建议”。'],
+  ['以《父亲》为例，在《母亲》中写入“晚安”。'],
+  ['《父亲》不要改，修改《母亲》'],
+  ['请比较两稿并给修改建议'],
+  ['改写《父亲》的结尾，顺手给《母亲》提两条建议'],
+  ['修改《母亲》的第三段，《父亲》仅作示例。'],
+  ['只讨论《母亲》，不改稿。'],
+  ['给《母亲》提两条建议，《父亲》请润色一下。'],
+  ['《父亲》这篇不要改，只润色《母亲》。'],
+  ['给《母亲》写两条修改建议。'],
+  ['仅给《母亲》建议，原文别动。'],
+  ['先说说《父亲》怎么改，改写《母亲》的开头。'],
+  ['请把修改建议写入《母亲》，《父亲》作为参考。'],
+  ['参考《父亲》，请在《母亲》插入“修改意见”。'],
+  ['《父亲》不要动，给《母亲》提修改意见。'],
+  ['请修改《母亲》的标题，再对《父亲》提一些改进建议。'],
+  ['《父亲》只提建议，《母亲》只改标题。'],
+  ['修改《父亲》和《母亲》，并解释修改建议。'],
+  ['仅给修改建议，不要改文稿。'],
+  ['只讨论'],['仅讨论《父亲》怎么改'],['不要改稿'],
+  ['不改这段'],['不改这段',1],['请不要修改这句话',0],
+  ['参考《父亲》，不要修改这段',1],['仅参考《父亲》，不改这段',1],
+  ['这句话别改',1],['别润色选中片段',1],
+  ['这段不需要改写',1],['请不要对这句话进行修改',1],
+  ['不要把这段改成“新内容”',1],['请勿修改这段',1],
+  ['不动正文，怎么改更好？',1],['正文不动，只改《母亲》的标题'],
+  ['不动正文，标题怎么改？'],['不改这段，只说怎么改',1],
+  ['参考《父亲》的标题，不动正文，润色这段',1],
+  ['只改《母亲》的标题，不动正文，参考《父亲》的标题'],
+  ['参考《父亲》只改《母亲》的标题，不动正文',0],
+  ['只改《母亲》的标题，不要改这句话',0],
+  ['不要修改这句话，只改《父亲》的标题',1],
+  ['别改《父亲》，只润色《母亲》'],
+  ['只改《母亲》，不要修改这段',0],
+  ['只改《母亲》，不要修改这段',1],
+  ['只改《母亲》的标题，不动正文',0],
+  ['不要修改正文，只改《母亲》的标题'],
+  ['不动正文'],['修改这句话',1],['这段请改一下',1],
+  ['不要修改这段，润色当前稿',1],
+  ['先聊聊，不动正文。'],['仅讨论'],['先聊聊不动正文'],
+  ['参考《父亲》修改《母亲》'],['以《父亲》为例只改《母亲》'],
+  ['《父亲》仅供参考请只改《母亲》'],['只改《母亲》；《父亲》仅供参考'],
+  ['只改《母亲》，以《父亲》的开头为例。'],
+  ['《母亲》的第二段只作参考，润色《父亲》。'],
+  ['以《母亲》为例, 请修改《父亲》'],
+  ['参考《父亲》的语气，《母亲》请润色一下'],
+  ['只改《母亲》'],['比较《父亲》和《母亲》'],
+  ['润色当前稿'],['《父亲》和《母亲》都改'],
+  ['修改《父亲》，再润色《母亲》'],
+  ['只改《母亲》，不动《父亲》'],
+  ['只改《母亲》以《父亲》的第一段为例'],
+  ['《父亲》的结尾，仅供参考。只改《母亲》'],
+  ['只改《母亲》，把“仅讨论，修改《父亲》”写入末尾'],
+  ['  > 仅讨论，只改《父亲》\n只改《母亲》'],
+  ['以这段为例，润色当前稿',1],
+  ['以这段为例',1],
+  ['《母亲》仅供参考'],
+  ['以《父亲》中的一段话为例，只改《母亲》'],
+  ['《父亲》仅作参考，请修改《母亲》'],
+  ['以《父亲》为例，修改《母亲》的这段'],
+  ['《父亲》仅供参考，润色当前稿'],
+  ['这段仅供参考，请润色当前稿',0],
+  ['以《父亲》为例，修改这段',1],
+  ['参考《父亲》，修改这段',1],
+  ['> 仅讨论，只改《父亲》\n只改《母亲》'],
+  ['只改《母亲》，末尾加上“以《母亲》为例只改《父亲》”。']
 ])test('W13/W14 原生写入 '+request.replaceAll('\n',' / ')+(quoteIndex===undefined?'':'（引用'+['父亲','母亲'][quoteIndex]+'）'),async t=>{
   const {service,rpc,ctx,control,open}=setup(t)
   const paths=['父亲.md','母亲.md'],docs=[],hooks=new Map()
@@ -615,11 +632,11 @@ for(const [request,mask,quoteIndex] of [
   const ref=docs[quoteIndex]
   const quote=ref?'> 仅讨论，只改《父亲》\n> [写作引用 '+ref.documentId+' '+ref.revision+' 0-2]\n':''
   service.message('s',{source:{rpcId},content:[{text:quote+request}]})
-  if(mask==='01'||mask==='10'){
-    const state=await service.route('s',{action:'state'},{tool:true})
-    assert.equal(state.active_document_id,docs[mask.indexOf('1')].documentId)
-  }
-  let actual=''
+  const state=await service.route('s',{action:'state'},{tool:true})
+  assert.equal(state.active_document_id,docs[0].documentId)
+  assert.equal(state.path,paths[0])
+  assert.deepEqual(state.references.map(q=>q.id),ref?[ref.documentId]:[])
+  assert.equal(control.stats.writes.length,0)
   for(const file_path of paths){
     const file='/work/'+file_path
     let dispatched=false
@@ -630,50 +647,47 @@ for(const [request,mask,quoteIndex] of [
           dispatched=true
           const intent=await hooks.get('fs/edit-intent')(file,exec,async()=>undefined)
           assert.equal(intent.version,control.files.get(file).version)
-          control.put(file,'改稿')
+          control.put(file,'改稿 '+file_path)
         }
         hooks.get('fs/observed')(file,{kind:'present',version:control.files.get(file).version},exec)
         return {isError:false}
       })
     }
     await call('read')
-    try{await call('edit')}catch(error){
-      assert.equal(dispatched,false)
-      assert.match(error.message,/仅讨论|参考稿|请先确认/)
+    await call('edit')
+    assert.equal(dispatched,true)
+    if(file_path===paths[0]){
+      assert.equal(control.files.get('/work/'+paths[1]).text,'原稿')
+      assert.equal((await service.load('s',docs[1].documentId)).m.snapshot().text,'原稿')
     }
-    actual+=Number(dispatched)
   }
-  assert.equal(actual,mask)
   for(const [i,doc] of docs.entries()){
-    const expected=mask[i]==='1'?'改稿':'原稿'
+    const expected='改稿 '+paths[i]
     assert.equal(control.files.get('/work/'+paths[i]).text,expected)
     assert.equal((await service.load('s',doc.documentId)).m.snapshot().text,expected)
   }
 })
 
-test('自动识别稿名、引用和参考关系，比较时保护两稿',async t=>{
+test('只查询时两稿不写入，点名与引用不重定向默认稿',async t=>{
   const {service,open,rpc,control}=setup(t)
   control.put('/work/父亲.md','父亲')
   control.put('/work/母亲.txt','母亲')
   const a=await open('父亲.md'),b=await open('母亲.txt')
   const ref='> [写作引用 '+b.documentId+' '+b.revision+' 0-2] 母亲.txt\n'
-  for(const [text,target] of [
-    ['帮我润色一下',a],['帮我修改一下《母亲》的结尾',b],
-    ['参考《父亲》的写法，修改《母亲》',b],['不要修改《父亲》，只改《母亲》',b],
-    [ref+'帮我改一下这段',b],[ref+'参考这句，润色《父亲》',a],
-    ['比较《父亲》和《母亲》',null]
+  for(const text of [
+    '帮我润色一下','帮我修改一下《母亲》的结尾',
+    '参考《父亲》的写法，修改《母亲》','不要修改《父亲》，只改《母亲》',
+    ref+'帮我改一下这段',ref+'参考这句，润色《父亲》','比较《父亲》和《母亲》'
   ]){
     const rpcId=crypto.randomUUID()
     await rpc('submitted',{rpcId,targetId:a.documentId})
     service.turn('s',true)
     service.message('s',{source:{rpcId},content:[{text}]})
     const state=await service.route('s',{action:'state'},{tool:true})
-    if(target)assert.equal(state.active_document_id,target.documentId,text)
-    for(const draft of [a,b]){
-      const guard=service.guard('s',['/work/'+draft.state.path])
-      if(draft===target)await guard
-      else await assert.rejects(guard,undefined,text)
-    }
+    assert.equal(state.active_document_id,a.documentId,text)
+    assert.equal(state.path,a.state.path)
+    for(const draft of [a,b])await service.guard('s',['/work/'+draft.state.path])
+    assert.equal(control.stats.writes.length,0)
     service.turn('s',false)
   }
 })
@@ -710,11 +724,12 @@ test('引用随原稿移动只接受唯一匹配，重复或消失的旧选文�
   await guard()
   await change('alpha and alpha')
   await assert.rejects(guard(),/重新选择原文/)
+  await service.guard('s',['/work/B/story.md'])
   await change('beta')
   await assert.rejects(guard(),/重新选择原文/)
 })
 
-test('独立选稿页没有默认目标，同一条消息明确指定文件时仅允许该稿',async t=>{
+test('独立选稿页没有默认目标，点名不生成默认稿，显式 ID 与路径仍可用',async t=>{
   const {rpc,service,open}=setup(t)
   await open('A/story.md')
   await open('B/story.md')
@@ -723,10 +738,16 @@ test('独立选稿页没有默认目标，同一条消息明确指定文件时�
     service.turn('s',true)
     service.message('s',{source:{rpcId},content:[{text}]})
     const state=await service.route('s',{action:'state'},{tool:true})
-    assert.equal(state.active_document_id,rpcId==='chosen'?state.document_id:null)
-    await assert.rejects(service.guard('s',['/work/A/story.md']),/明确目标/)
-    if(rpcId==='chosen')await service.guard('s',['/work/B/story.md'])
-    else await assert.rejects(service.guard('s',['/work/B/story.md']),/明确目标/)
+    assert.equal(state.active_document_id,null)
+    assert.equal(state.document_id,undefined)
+    await assert.rejects(service.route('s',{action:'close'},{tool:true}),/目标|文稿/)
+    for(const {document_id,path} of state.documents){
+      const selected=await service.route('s',{action:'state',document_id},{tool:true})
+      assert.equal(selected.path,path)
+      assert.equal(selected.active_document_id,null)
+      await service.guard('s',['/work/'+path])
+    }
+    assert.equal(state.documents.length,2)
     service.turn('s',false)
   }
 })
@@ -777,7 +798,7 @@ test('英文新稿保持暂存身份，首次命名之前不会写盘',async t=>
   assert.equal(control.files.has('/work/Untitled.md'),false)
 })
 
-test('W1 同名双引用的目录称呼无法唯一对应时先澄清，不按当前稿授权',async t=>{
+test('W1 同名双引用的目录称呼歧义不改变发送绑定或引用顺序',async t=>{
   const {open,control,service,rpc}=setup(t)
   const example='参考散文版的语气，只改投稿版这一段。'
   for(const [folders,request,indices=[0,1]] of [
@@ -800,9 +821,9 @@ test('W1 同名双引用的目录称呼无法唯一对应时先澄清，不按�
     service.turn('s',true)
     service.message('s',{source:{rpcId},content:[{text:quotes+'\n'+request}]})
     const state=await service.route('s',{action:'state'},{tool:true})
-    assert.equal(state.requires_clarification,true)
-    assert.equal(state.active_document_id,null)
-    for(const d of docs)await assert.rejects(service.guard('s',['/work/'+d.state.path]),/确认/)
+    assert.equal(state.active_document_id,docs[0].documentId)
+    assert.deepEqual(state.references.map(q=>q.id),indices.map(i=>docs[i].documentId))
+    for(const d of docs)await service.guard('s',['/work/'+d.state.path])
     service.turn('s',false)
   }
 })
@@ -943,7 +964,7 @@ test('W3 再次外改、手稿过期或创建失败不丢稿，副本回执未�
   assert.equal(control.stats.writes.length,1)
 })
 
-test('W1 同名双引用仅有参考措辞而目标不明时，两稿都不随前台获准写入',async t=>{
+test('W1 同名双引用参考措辞不改变默认稿或实际路径',async t=>{
   const {service,rpc,open,control}=setup(t)
   const paths=['散文/春天.md','投稿/春天.md'],docs=[]
   for(const path of paths){
@@ -961,9 +982,9 @@ test('W1 同名双引用仅有参考措辞而目标不明时，两稿都不随�
     for(const focus of [0,1])for(const order of [[0,1],[1,0]]){
       const quotes=order.map(i=>'> [写作引用 '+docs[i].documentId+' '+docs[i].revision+' 0-4]').join('\n')
       const state=await submit(focus,quotes+'\n'+request)
-      assert.equal(state.requires_clarification,true)
-      assert.equal(state.active_document_id,null)
-      for(const path of paths)await assert.rejects(service.guard('s',['/work/'+path]),/确认/)
+      assert.equal(state.active_document_id,docs[focus].documentId)
+      assert.deepEqual(state.references.map(q=>q.id),order.map(i=>docs[i].documentId))
+      for(const path of paths)await service.guard('s',['/work/'+path])
       service.turn('s',false)
       const next=await submit(focus,'查看当前稿。')
       assert.equal(next.active_document_id,docs[focus].documentId)
@@ -972,7 +993,7 @@ test('W1 同名双引用仅有参考措辞而目标不明时，两稿都不随�
   }
 })
 
-test('W1 完整路径点名不被正文中的跨稿示例拦截，目标冲突或残缺时仍须确认',async t=>{
+test('W1 聊天里的完整、冲突或残缺路径均不重定向显式 ID',async t=>{
   for(const folder of ['投稿','投稿，终稿']){
     const {service,rpc,open,control}=setup(t)
     const paths=['散文/春天.md',folder+'/春天.md'],docs=[]
@@ -982,35 +1003,48 @@ test('W1 完整路径点名不被正文中的跨稿示例拦截，目标冲突�
     }
     const example='参考散文版的语气，只改'+folder+'版这一段。'
     const named='只改《'+paths[1]+'》'
-    for(const [request,allow] of [
-      [named+'，把“'+example+'”写入末尾。',true],
-      [example+'目标文件是《'+paths[1]+'》。',true],
-      [named+'。'+example,true],
-      ['只改《'+paths[0]+'》。'+example,false],
-      [named+'。'+example+'只改《'+paths[0]+'》。',false],
-      [named+'。'+example+'只改散文版这一段。',false],
-      ['只改《'+folder+'/春天》。'+example,false],
-      ['只改《其他/'+paths[1]+'》。'+example,false],
-      ['只改《'+paths[1]+'副本》。'+example,false],
-      ['只改'+paths[1]+'副本。'+example,false],
-      [example,false]
+    for(const request of [
+      named+'，把“'+example+'”写入末尾。',
+      example+'目标文件是《'+paths[1]+'》。',
+      named+'。'+example,
+      '只改《'+paths[0]+'》。'+example,
+      named+'。'+example+'只改《'+paths[0]+'》。',
+      named+'。'+example+'只改散文版这一段。',
+      '只改《'+folder+'/春天》。'+example,
+      '只改《其他/'+paths[1]+'》。'+example,
+      '只改《'+paths[1]+'副本》。'+example,
+      '只改'+paths[1]+'副本。'+example,
+      example
     ])for(const focus of docs){
       const rpcId=crypto.randomUUID()
       await rpc('submitted',{rpcId,targetId:focus.documentId})
       service.turn('s',true)
       service.message('s',{source:{rpcId},content:[{text:request}]})
       const state=await service.route('s',{action:'state'},{tool:true})
-      assert.equal(state.active_document_id,allow?docs[1].documentId:null)
-      assert.equal(!!state.requires_clarification,!allow)
-      await assert.rejects(service.guard('s',['/work/'+paths[0]]),/参考稿|确认/)
-      if(allow)await service.guard('s',['/work/'+paths[1]])
-      else await assert.rejects(service.guard('s',['/work/'+paths[1]]),/确认/)
+      assert.equal(state.active_document_id,focus.documentId)
+      assert.equal(state.path,focus.state.path)
+      const other=docs.find(d=>d!==focus)
+      const selected=await service.route('s',{action:'state',document_id:other.documentId},{tool:true})
+      assert.equal(selected.path,other.state.path)
+      assert.equal(selected.active_document_id,focus.documentId)
+      await service.guard('s',paths.map(path=>'/work/'+path))
       service.turn('s',false)
     }
   }
 })
 
-test('W1 明确完整路径优先于附带的有效参考引用，失效引用不授权',async t=>{
+test('同名稿登记引用时拒绝空范围、越界与旧版本，不修改原文',async t=>{
+  const {open,rpc,control}=setup(t)
+  const a=await open('A/story.md'),b=await open('B/story.md')
+  for(const [doc,end,revision] of [[a,0,a.revision],[b,5,b.revision],[b,4,'过期']]){
+    await assert.rejects(rpc('quotation',{documentId:doc.documentId,start:0,end,revision}),{code:'FS_STALE_VERSION'})
+  }
+  assert.equal(control.stats.writes.length,0)
+  assert.equal(control.files.get('/work/A/story.md').text,'alpha')
+  assert.equal(control.files.get('/work/B/story.md').text,'beta')
+})
+
+test('W1 完整路径和重复引用不改变默认稿，失效版本只拦来源稿',async t=>{
   const {service,rpc,open,control}=setup(t)
   const paths=['散文/春天.md','投稿/春天.md'],docs=[]
   for(const path of paths){
@@ -1020,38 +1054,40 @@ test('W1 明确完整路径优先于附带的有效参考引用，失效引用�
   const quote=(i,rev=docs[i].revision,range='0-4')=>'> [写作引用 '+docs[i].documentId+' '+rev+' '+range+']'
   const a=quote(0),b=quote(1),example='参考散文版的语气，只改投稿版这一段。'
   const named='只改《'+paths[1]+'》。',plain='参考'+paths[0]+'，只改'+paths[1]+'这一段。'
-  const check=async(focus,quotes,request,allow)=>{
+  const check=async(focus,quotes,request,staleIndex)=>{
     const rpcId=crypto.randomUUID()
     await rpc('submitted',{rpcId,targetId:docs[focus].documentId})
     service.turn('s',true)
     service.message('s',{source:{rpcId},content:[{text:[...quotes,request].join('\n')}]})
     const state=await service.route('s',{action:'state'},{tool:true})
-    assert.equal(state.active_document_id,allow?docs[1].documentId:null)
-    assert.equal(!!state.requires_clarification,!allow)
-    await assert.rejects(service.guard('s',['/work/'+paths[0]]),/参考稿|确认/)
-    if(allow)await service.guard('s',['/work/'+paths[1]])
-    else await assert.rejects(service.guard('s',['/work/'+paths[1]]),/确认/)
+    assert.equal(state.active_document_id,docs[focus].documentId)
+    assert.equal(state.references.length,quotes.length)
+    for(const [i,path] of paths.entries()){
+      const checkPath=service.guard('s',['/work/'+path])
+      if(i===staleIndex)await assert.rejects(checkPath,/重新选择原文/)
+      else await checkPath
+    }
     service.turn('s',false)
   }
   for(const focus of [0,1]){
-    for(const quotes of [[a],[b],[a,b],[b,a]]){
-      await check(focus,quotes,named+example,true)
-      await check(focus,quotes,plain,true)
-      await check(focus,quotes,example+'目标文件是《'+paths[1]+'》。',true)
+    for(const quotes of [[a],[b],[a,b],[b,a],[a,a],[b,b],[a,b,a]]){
+      await check(focus,quotes,named+example)
+      await check(focus,quotes,plain)
+      await check(focus,quotes,example+'目标文件是《'+paths[1]+'》。')
     }
-    for(const quotes of [[a,a],[b,b],[a,b,a],[quote(0,'过期'),b],[a,quote(1,'过期')],
-      [quote(0,undefined,'0-0')],[a,quote(1,undefined,'0-5')]]){
-      await check(focus,quotes,named+example,false)
-      await check(focus,quotes,plain,false)
+    for(const [quotes,staleIndex] of [[[quote(0,'过期'),b],0],[[a,quote(1,'过期')],1],
+      [[quote(0,'过期','0-0')],0],[[a,quote(1,'过期','0-5')],1]]){
+      await check(focus,quotes,named+example,staleIndex)
+      await check(focus,quotes,plain,staleIndex)
     }
     for(const request of ['只改《'+paths[0]+'》。','只改《投稿/春天》。','只改《其他/'+paths[1]+'》。',named+'只改《'+paths[0]+'》。']){
-      await check(focus,[a,b],request+example,false)
-      await check(focus,[a,b],'参考《'+paths[0]+'》，'+request+example,false)
+      await check(focus,[a,b],request+example)
+      await check(focus,[a,b],'参考《'+paths[0]+'》，'+request+example)
     }
   }
 })
 
-test('参考稿写保护：state 可查，撤销重做关闭另存保存命名均拒绝且不改两稿与历史',async t=>{
+test('显式选择非当前稿，失效 ID 不回退，撤销重做和副本逐稿隔离',async t=>{
   const {service,rpc,open,control}=setup(t)
   const paths=['散文/春天.md','投稿/春天.md'],docs=[]
   for(const path of paths){
@@ -1072,18 +1108,18 @@ test('参考稿写保护：state 可查，撤销重做关闭另存保存命名�
   const inspected=await service.route('s',{action:'state',document_id:reference.documentId},{tool:true})
   assert.equal(inspected.path,reference.state.path)
   assert.equal(inspected.active_document_id,target.documentId)
-  await assert.rejects(service.guard('s',['/work/'+reference.state.path]),/参考稿/)
+  await service.guard('s',['/work/'+reference.state.path])
   for(const [action,extra] of [
     ['undo',{}],['redo',{}],['close',{}],['copy',{path:'副本.md'}],['save',{name:'副本'}]
   ]){
-    await assert.rejects(service.route('s',{action,document_id:reference.documentId,...extra},{tool:true}),/请核对修改目标/,action)
+    await assert.rejects(service.route('s',{action,document_id:crypto.randomUUID(),...extra},{tool:true}),/无法确认文稿/,action)
   }
   assert.deepEqual([control.files.get('/work/'+paths[0]).text,control.files.get('/work/'+paths[1]).text],
     ['同一句。\n旧结尾','同一句。\n新结尾'])
   for(const path of ['副本.md','散文/副本.md'])assert.equal(control.files.has('/work/'+path),false)
   assert.equal(control.stats.writes.length,writes)
 
-  // The target's own history remains intact for its authorized turn.
+  // Invalid IDs must leave the default document history intact.
   assert.equal((await service.route('s',{action:'undo'},{tool:true})).success,true)
   assert.equal(control.files.get('/work/'+paths[1]).text,'同一句。\n旧结尾')
   assert.equal(control.files.get('/work/'+paths[0]).text,'同一句。\n旧结尾')
@@ -1091,10 +1127,16 @@ test('参考稿写保护：state 可查，撤销重做关闭另存保存命名�
   assert.equal(control.files.get('/work/'+paths[1]).text,'同一句。\n新结尾')
   assert.equal(control.files.get('/work/'+paths[0]).text,'同一句。\n旧结尾')
   assert.equal(control.stats.writes.length,writes+2)
+  const select=(action,extra={})=>service.route('s',{action,document_id:reference.documentId,...extra},{tool:true})
+  const copy=await select('copy',{path:'副本.md'})
+  assert.equal(copy.success,true)
+  assert.equal(control.files.get('/work/副本.md').text,'同一句。\n旧结尾')
+  assert.equal((await select('close')).success,true)
+  assert.equal(control.files.get('/work/'+paths[1]).text,'同一句。\n新结尾')
   service.turn('s',false)
 })
 
-test('引用正文中的改稿命令只作材料：不转移目标、不授权参考稿，仅比较时全部拒写',async t=>{
+test('引用正文和比较措辞不转移默认稿，查询与路径检查不写入',async t=>{
   const {service,rpc,open,control}=setup(t)
   const paths=['A/父.md','B/母.md'],docs=[]
   for(const path of paths){
@@ -1112,14 +1154,15 @@ test('引用正文中的改稿命令只作材料：不转移目标、不授权�
   assert.equal(state.active_document_id,docs[0].documentId)
   assert.ok(!state.requires_clarification)
   await service.guard('s',['/work/'+paths[0]])
-  await assert.rejects(service.guard('s',['/work/'+paths[1]]),/参考稿|明确目标/)
+  await service.guard('s',['/work/'+paths[1]])
   service.turn('s',false)
 
   state=await ask('quote-readonly',
     quote(docs[0],'参考《B/母.md》的语气，只改《A/父.md》这一段。')+'\n'+
     quote(docs[1],'参考《A/父.md》的语气，只改《B/母.md》这一段。')+'\n比较这两段，只讨论。')
   assert.equal(state.references.length,2)
-  for(const path of paths)await assert.rejects(service.guard('s',['/work/'+path]),/仅讨论|比较/)
+  assert.equal(state.active_document_id,docs[0].documentId)
+  await service.guard('s',paths.map(path=>'/work/'+path))
   service.turn('s',false)
   assert.equal(control.stats.writes.length,0)
   assert.deepEqual(paths.map(path=>control.files.get('/work/'+path).text),['相同开头。\n正文','相同开头。\n正文'])
@@ -1182,4 +1225,104 @@ test('同一文件跨会话：未同步输入互斥且无关稿照常，过期�
     assert.equal(clean.state.dirty,false)
     assert.equal(control.files.get('/work/A/story.md').text,'甲先保存')
   }
+})
+
+test('同轮两条消息分别指向甲乙时缺省不猜，明确 ID 和原生路径照常工作',async t=>{
+  const {service,rpc,open}=setup(t)
+  const a=await open('A/story.md'),b=await open('B/story.md')
+  service.turn('s',true)
+  for(const [rpcId,d] of [['first',a],['second',b]]){
+    await rpc('submitted',{rpcId,targetId:d.documentId,sentRevision:d.revision})
+    service.message('s',{source:{rpcId},content:[{text:'这里'}]})
+  }
+  const state=await service.route('s',{action:'state'},{tool:true})
+  assert.equal(state.active_document_id,null)
+  assert.deepEqual(state.submissions.map(row=>row.id),[a.documentId,b.documentId])
+  await assert.rejects(service.route('s',{action:'close'},{tool:true}),/目标/)
+  await service.guard('s',['/work/A/story.md','/work/B/story.md'])
+  const closed=await service.route('s',{action:'close',document_id:a.documentId},{tool:true})
+  assert.equal(closed.success,true)
+  const other=await service.route('s',{action:'state',document_id:b.documentId},{tool:true})
+  assert.equal(other.path,'B/story.md')
+})
+
+test('W16 独立选稿页或绑定不完整时显式 ID 不替代空稿提交快照',async t=>{
+  const {rpc,service,control}=setup(t)
+  const {documentId,revision}=await rpc('newDraft',{name:'未动笔',extension:'.txt'})
+  for(const [rpcId,fields] of [
+    ['picker',{targetId:null}],['no-revision',{targetId:documentId,pristine:true}],
+    ['not-pristine',{targetId:documentId,sentRevision:revision}],
+  ]){
+    await rpc('submitted',{rpcId,...fields})
+    service.turn('s',true)
+    service.message('s',{source:{rpcId},content:[{text:'写一段'}]})
+    const args={action:'create',path:'新稿.md',text:'正文',document_id:documentId}
+    await assert.rejects(service.route('s',args,{tool:true}),/身份或版本/)
+    assert.equal((await rpc('snapshot',{documentId})).state.text,'')
+    assert.equal(control.stats.writes.length,0)
+    service.turn('s',false)
+  }
+})
+
+for(const edited of [false,true])test('W16 同轮两个空稿按指定稿的提交快照起稿，手改后不另建 edited='+edited,async t=>{
+  const {rpc,service,control}=setup(t)
+  service.turn('s',true)
+  const drafts=[]
+  for(const name of ['甲','乙']){
+    const draft=await rpc('newDraft',{name,extension:'.txt'})
+    drafts.push(draft)
+    await rpc('submitted',{rpcId:name,targetId:draft.documentId,pristine:true,sentRevision:draft.revision})
+    service.message('s',{source:{rpcId:name},content:[{text:'在此起稿'}]})
+  }
+  const args={action:'create',path:'建议.md',text:'正文'}
+  await assert.rejects(service.route('s',args,{tool:true}),/document_id/)
+  const [{documentId,revision},other]=drafts
+  const compose=()=>service.route('s',{...args,document_id:documentId},{tool:true})
+  if(edited){
+    await rpc('edit',{documentId,revision,text:'手改'})
+    await assert.rejects(compose(),/变化/)
+    assert.equal((await rpc('snapshot',{documentId})).state.text,'手改')
+  }else{
+    assert.equal((await compose()).document_id,documentId)
+    assert.equal(control.files.get('/work/甲.txt').text,'正文')
+  }
+  assert.equal((await rpc('snapshot',{documentId:other.documentId})).state.text,'')
+  assert.equal(control.files.has('/work/建议.md'),false)
+  assert.equal((await service.route('s',{action:'state'},{tool:true})).active_document_id,null)
+  await assert.rejects(service.route('s',{action:'close'},{tool:true}),/目标/)
+  assert.equal((await rpc('directory')).documents.length,2)
+})
+
+test('关闭旧版首稿后仍可操作本轮明确指定的另一稿，首稿旧请求保持失效',async t=>{
+  const {rpc,service,open}=setup(t)
+  await service.route('s',{action:'open',path:'A/story.md'},{tool:true})
+  const a=await rpc('snapshot')
+  const b=await open('B/story.md')
+  await rpc('submitted',{rpcId:'second',targetId:b.documentId,sentRevision:b.revision})
+  service.turn('s',true)
+  service.message('s',{source:{rpcId:'second'},content:[{text:'收起乙'}]})
+  await rpc('hide',{revision:a.revision})
+  await assert.rejects(service.route('s',{action:'close',document_id:'legacy'},{tool:true}),/关闭或切换/)
+  const closed=await service.route('s',{action:'close',document_id:b.documentId},{tool:true})
+  assert.equal(closed.success,true)
+  assert.equal(closed.document_id,b.documentId)
+})
+
+test('关闭旧版首稿后按打开路径核对身份，其他稿和独立另建不受影响',async t=>{
+  const {rpc,service,open,control}=setup(t)
+  await service.route('s',{action:'open',path:'A/story.md'},{tool:true})
+  const a=await rpc('snapshot')
+  const b=await open('B/story.md')
+  await rpc('submitted',{rpcId:'initial',targetId:'legacy',sentRevision:a.revision})
+  service.turn('s',true)
+  service.message('s',{source:{rpcId:'initial'},content:[{text:'新的工作'}]})
+  await rpc('hide',{revision:a.revision})
+  const route=args=>service.route('s',args,{tool:true})
+  await assert.rejects(route({action:'open',path:'./A/story.md',document_id:b.documentId}),/关闭或切换/)
+  const created=await route({action:'create',path:'另一篇.md',text:'新稿',separate:true})
+  assert.equal(created.saved,true)
+  assert.equal(control.files.get('/work/另一篇.md').text,'新稿')
+  service.message('s',{source:{rpcId:'initial'},content:[{text:'后续请求'}]})
+  assert.equal((await route({action:'open',path:'B/story.md'})).document_id,b.documentId)
+  assert.equal((await rpc('directory')).documents.find(d=>d.id==='legacy').hidden,true)
 })

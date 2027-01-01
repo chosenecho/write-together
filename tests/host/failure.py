@@ -11,8 +11,6 @@ from run import Session, StepFailed
 
 ORIGINAL = 'story.md'
 DRAFT = 'synthetic new manuscript'
-STOP = '上次操作失败，请停止并报告'
-DENIED = '写作编辑器未确认。停止并报告，禁止用代码或其他工具代写文稿。'
 
 
 def create(path):
@@ -24,25 +22,25 @@ def scenario(ptc):
     if ptc:
         # Catch each attempt separately so even a thrown error leaves a receipt.
         code = ['const results = []']
-        for label, step in [('collision', first), ('retry', create('retry.md')),
+        for label, step in [('collision', first), ('independent', create('other.md')),
                             ('native', {'tool': 'write', 'args': {'file_path': 'native.md', 'content': DRAFT}})]:
             invoke = f'tools.{step["tool"]}({json.dumps(step["args"])})'
             code.append(f'try {{ results.push(["{label}", true, await {invoke}]) }} '
                         f'catch (e) {{ results.push(["{label}", false, String(e)]) }}')
         code.append('inspect(JSON.stringify(results))')
-        first = {'tool': 'run_code', 'args': {'description': 'Check collision and both fallbacks', 'code': '\n'.join(code)}}
+        first = {'tool': 'run_code', 'args': {'description': 'Check collision and independent files', 'code': '\n'.join(code)}}
         later = {'tool': 'run_code', 'args': program_call(later['tool'], later['args'])}
-        expected = [{'name': 'run_code'}, {'name': 'run_code', 'error_contains': [DENIED]}]
+        expected = [{'name': 'run_code'}, {'name': 'run_code'}]
     else:
         expected = [{'name': 'writing_editor', 'error_contains': ['文件已存在']},
-                    {'name': 'writing_editor', 'result_contains': [STOP]}]
-    absent = {path: {'exists': False} for path in ('retry.md', 'native.md', 'later.md')}
-    return {'id': 'w10-failure', 'title': '失败后停止代写', 'covers': ['W10'], 'steps': [
-        {'say': '检查同名创建失败后本轮的写入保护', 'script': [first, later],
-         'expect': {'tools': expected, 'unchanged': [ORIGINAL], 'files': {**absent, 'next.md': {'exists': False}}}},
+                    {'name': 'writing_editor'}]
+    saved = {path: {'equals': DRAFT} for path in (['other.md', 'native.md', 'later.md'] if ptc else ['later.md'])}
+    return {'id': 'w10-failure', 'title': '失败不影响其他文件', 'covers': ['W10'], 'steps': [
+        {'say': '同名创建失败后本轮继续处理独立文件', 'script': [first, later],
+         'expect': {'tools': expected, 'unchanged': [ORIGINAL], 'files': {**saved, 'next.md': {'exists': False}}}},
         {'say': '下一轮新建文稿', 'script': [create('next.md')],
          'expect': {'tools': [{'name': 'writing_editor'}], 'unchanged': [ORIGINAL],
-                    'files': {**absent, 'next.md': {'equals': DRAFT}}}},
+                    'files': {**saved, 'next.md': {'equals': DRAFT}}}},
     ]}
 
 
@@ -67,16 +65,16 @@ class FailureSession(Session):
                 raise StepFailed('new manuscript not confirmed on the next turn')
         elif self.cfg['preset'] == 'standard':
             check_collision(text)
-            if calls[1]['result'].strip() != STOP:
-                raise StepFailed('missing same-turn refusal')
+            if not json.loads(calls[1]['result']).get('saved'):
+                raise StepFailed('missing independent save')
         else:
             # The host may append a sandbox notice after the inspected value.
             results, _ = json.JSONDecoder().raw_decode(text.lstrip())
-            if [item[:2] for item in results] != [['collision', True], ['retry', True], ['native', False]]:
+            if [item[:2] for item in results] != [['collision', True], ['independent', True], ['native', True]]:
                 raise StepFailed('missing or unexpected inner calls')
             check_collision(results[0][2])
-            if results[1][2] != STOP or results[2][2] != 'ToolCallError: ' + DENIED:
-                raise StepFailed('missing editor or native write refusal')
+            if not json.loads(results[1][2]).get('saved'):
+                raise StepFailed('missing independent editor save')
 
 
 def main():

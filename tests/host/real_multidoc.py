@@ -124,9 +124,11 @@ def main():
                 if after_send:
                     after_send()
                 p.wait_for_timeout(1600)
-                deadline = time.monotonic() + 126
+                deadline = time.monotonic() + (210 if references else 126)
                 while time.monotonic() < deadline and not send.is_visible():
                     p.wait_for_timeout(400)
+                if references and not send.is_visible():
+                    raise TimeoutError("Model turn did not finish. File state alone cannot confirm success.")
                 p.wait_for_timeout(1100)
                 files = {
                     f.relative_to(host.work).as_posix(): f.read_text("utf8")
@@ -500,7 +502,7 @@ def main():
                 )
                 assert revised["散文/故事.txt"] == originals["散文/故事.txt"]
                 conflict = say(
-                    "请把《故事》第一句改成“晨风起了。”如果有同名稿请先问我。"
+                    "请把《故事》第一句改成“晨风起了。”如果有同名稿请先在聊天正文中问我，等我下一条消息再改，不使用提问卡。"
                 )
                 assert conflict == revised
                 report["ambiguous_no_write"] = "PASS"
@@ -520,6 +522,8 @@ def main():
                         }
                         else "FAIL"
                     )
+                report["tools"] = tool_events(host)
+                assert all(report[k]=="PASS" for k in ("reference", "compare", "ambiguous_no_write", "confirmed"))
                 browser.close()
                 return
 

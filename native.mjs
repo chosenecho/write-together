@@ -31,6 +31,24 @@ function paths(name,a) {
   return []
 }
 
+// Only restore manuscripts involved in this local file operation.
+export async function nativeTargets(ctx,exec) {
+  const {name,arguments:a,agent,signal}=exec
+  if(exec.host)return
+  const shell=['pwsh','bash'].includes(name)&&typeof a?.command==='string'&&rangeReader.test(a.command)
+  const names=paths(name,a).filter(p=>typeof p==='string')
+  if(!shell&&!names.length)return
+  const cwd=name==='str_replace_editor'?undefined:await ctx.workingDirectory.ensure(agent,signal)
+  const key=p=>p.targetKey??ctx.fs.processPath(p)
+  const files=await Promise.all(names.map(path=>ctx.fs.resolve(path,{cwd,signal})))
+  return async row=>{
+    if(!row?.path)return false
+    const file=await ctx.fs.resolve(row.path,{cwd:row.root,signal})
+    if(shell)return mentionsFile(a,cwd,ctx.fs.processPath(file))
+    return files.some(target=>key(target)===key(file)||(name==='grep'&&searches(ctx,target,file,a.include)))
+  }
+}
+
 export function nativeBridge(ctx,request,active,onFailure=()=>{},guard) {
   const locks=new Set(), operations=new WeakMap(), reads=new WeakMap()
   const key=p=>p.targetKey??ctx.fs.processPath(p)
@@ -50,9 +68,9 @@ export function nativeBridge(ctx,request,active,onFailure=()=>{},guard) {
     const op=operation(target,actor)
     if(op)op.observed=info
   })
-  return async (exec,next)=>{
+  return async (exec,next,hasStoredDocuments=false)=>{
     const session=exec.agent?.session,sid=session?.id,a=exec.arguments
-    if(exec.host || !sid || !active.size)return next()
+    if(exec.host || !sid || (!active.size&&!hasStoredDocuments))return next()
     const shell=['pwsh','bash'].includes(exec.name) && typeof a?.command==='string' && rangeReader.test(a.command)
     const names=paths(exec.name,a).filter(p=>typeof p==='string')
     if(!shell && !names.length)return next()
@@ -64,11 +82,10 @@ export function nativeBridge(ctx,request,active,onFailure=()=>{},guard) {
       if(pane.book.sid===sid)peers.push(pane)
       else others.push(pane)
     }
-    if(!peers.length && !others.length)return next()
+    if(!peers.length && !others.length && !hasStoredDocuments)return next()
     for(const {book} of peers){
       if(!book || book.observationGeneration===book.generation)continue
-      if(book.documentId)reads.get(session)?.delete(book.key)
-      else reads.delete(session)
+      reads.get(session)?.delete(book.key)
       book.observationGeneration=book.generation
     }
     if(shell && ![...peers,...others].some(p=>a.command.toLowerCase().includes(basename(p.path).toLowerCase())))return next()

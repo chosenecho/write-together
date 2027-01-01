@@ -175,17 +175,16 @@ test('WP03 同名同句选第二处，复制、跨稿引用和中英切换保留
   assert.equal(ws.stats.writes.length,0)
   assert.ok(!host.calls.some(c=>['edit','save','submitted'].includes(c.action)))
   // Feed the actual two quote envelopes back through the host message boundary.
-  for(const [request,target] of [['比较这两段',null],['修改这段',null],['参考 A/story.txt，修改 B/story.txt 的结尾',B]]){
+  for(const request of ['比较这两段','修改这段','参考 A/story.txt，修改 B/story.txt 的结尾']){
     const rpcId=crypto.randomUUID()
     await ws.rpc('submitted',{rpcId,targetId:docs[0].documentId})
     ws.service.turn('s',true)
     const quoted=host.quotes.map(q=>q.text.split('\n').map(line=>'> '+line).join('\n')).join('\n')
     ws.service.message('s',{source:{rpcId},content:[{text:quoted+'\n'+request}]})
-    for(const path of [A,B]){
-      const permission=ws.service.guard('s',['/work/'+path])
-      if(path===target)await permission
-      else await assert.rejects(permission,/比较|确认|参考稿/)
-    }
+    const state=await ws.service.route('s',{action:'state'},{tool:true})
+    assert.equal(state.active_document_id,docs[0].documentId)
+    assert.deepEqual(state.references,docs.map(({documentId:id,revision})=>({id,revision,start,end:text.length})))
+    await ws.service.guard('s',['/work/'+A,'/work/'+B])
     ws.service.turn('s',false)
   }
   assert.equal(ws.stats.writes.length,0)
@@ -736,7 +735,7 @@ test('WP18 发送阶段冻结窗口活动稿，切页与重复回执不改目标
   const firstState=await ws.service.route('s',{action:'state'},{tool:true})
   assert.equal(firstState.active_document_id,a.documentId)
   await ws.service.guard('s',['/work/'+leftPath])
-  await assert.rejects(ws.service.guard('s',['/work/'+rightPath]),/明确目标/)
+  await ws.service.guard('s',['/work/'+rightPath])
   ws.service.turn('s',false)
 
   // The next native submission captures the now-active document.
@@ -749,7 +748,7 @@ test('WP18 发送阶段冻结窗口活动稿，切页与重复回执不改目标
   const secondState=await ws.service.route('s',{action:'state'},{tool:true})
   assert.equal(secondState.active_document_id,b.documentId)
   await ws.service.guard('s',['/work/'+rightPath])
-  await assert.rejects(ws.service.guard('s',['/work/'+leftPath]),/明确目标/)
+  await ws.service.guard('s',['/work/'+leftPath])
   ws.service.turn('s',false)
 
   // A discarded submission and a retry get distinct IDs. Only the retry is accepted.
@@ -805,8 +804,14 @@ test('WP18 发送阶段冻结窗口活动稿，切页与重复回执不改目标
   ws.service.message('s',{source:{rpcId:third.requestId},content:[{text:'润色当前稿'}]})
   const pickerState=await ws.service.route('s',{action:'state'},{tool:true})
   assert.equal(pickerState.active_document_id,null)
-  assert.equal(pickerState.status,'请确认目标文稿')
-  for(const path of [leftPath,rightPath])await assert.rejects(ws.service.guard('s',['/work/'+path]),/明确目标/)
+  assert.equal(pickerState.status,'无默认稿，可按 document_id 选择')
+  await assert.rejects(ws.service.route('s',{action:'undo'},{tool:true}),/明确目标/)
+  for(const [doc,path] of [[a,leftPath],[b,rightPath]]){
+    const selected=await ws.service.route('s',{action:'state',document_id:doc.documentId},{tool:true})
+    assert.equal(selected.active_document_id,null)
+    assert.equal(selected.path,path)
+    await ws.service.guard('s',['/work/'+path])
+  }
   ws.service.turn('s',false)
   assert.equal(ws.stats.writes.length,0)
   assert.equal(ws.read(leftPath),'甲稿')
